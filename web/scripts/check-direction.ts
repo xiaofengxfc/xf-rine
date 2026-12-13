@@ -14,9 +14,9 @@
  * 用法：pnpm check:direction
  */
 import {
-  ADX_PERIOD, ATR_PERIOD, ER_WINDOW, ZONE_WINDOW,
+  ADX_PERIOD, ATR_PERIOD, ER_WINDOW, EXIT_RATIO, SCORE_SMOOTH, ZONE_WINDOW,
   buildDirection, classify, calibrationOf, factorChips, latestReading, readingAt, reasonOf,
-  scoreSeries, stateLabel,
+  scoreSeries, smoothScore, stateLabel, stateOf,
 } from '../src/lib/direction.ts';
 import { DIRECTION_CALIBRATION, DIRECTION_SAMPLE, DIRECTION_STATS } from '../src/lib/directionStats.ts';
 import type { Bar } from '../src/lib/api.ts';
@@ -184,6 +184,50 @@ function near(name: string, got: number, want: number, eps = 1e-9): void {
   ok('状态文案非空', stateLabel(r.state).length > 0 && reasonOf(r).length > 0);
 }
 
+// ---- 5b. 迟滞状态机 ----
+// 这里直接喂分数给 stateOf（绕过平滑），验的是「什么时候进、什么时候出、什么时候翻」
+{
+  const cal = { trend: 0.2, bands: [0.2, 0.4, 0.6] as [number, number, number] };
+  const st = (arr: number[]) => Array.from(stateOf(Float32Array.from(arr), cal).state);
+
+  const s = st([0.19, 0.21, 0.15, 0.13]);
+  ok('门槛以下不进趋势', s[0] === 0, String(s[0]));
+  ok('越过门槛才进趋势', s[1] === 1, String(s[1]));
+  ok('同向回落到 0.75× 门槛仍算趋势', s[2] === 1, String(s[2]));
+  ok('掉到 0.65× 门槛才回震荡', s[3] === 0, String(s[3]));
+
+  const flip = st([0.3, 0.16, -0.16, -0.21]);
+  ok('反向不越过门槛不在半路掉头', flip[1] === 1 && flip[2] === 1, JSON.stringify(flip));
+  ok('反向越过门槛才翻', flip[3] === 2, JSON.stringify(flip));
+
+  const run = Array.from(stateOf(Float32Array.from([0.3, 0.3, 0.3]), cal).run);
+  ok('段长从 1 开始逐根累加', run[0] === 1 && run[2] === 3, JSON.stringify(run));
+
+  // 门槛附近来回抖：只按门槛判会一根一翻，带迟滞就不动 —— 这正是它存在的理由
+  const n = 400;
+  const osc = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) osc[i] = cal.trend * (i % 2 ? 1.05 : 0.95);
+  const count = (arr: ArrayLike<number>) => {
+    let c = 0;
+    for (let i = 1; i < arr.length; i += 1) if (arr[i] !== arr[i - 1]) c += 1;
+    return c;
+  };
+  const withHyst = stateOf(osc, cal).state;
+  const plain = new Uint8Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const a = Math.abs(osc[i]!);
+    plain[i] = a >= cal.trend ? (osc[i]! > 0 ? 1 : 2) : 0;
+  }
+  ok('门槛附近抖动时带迟滞不跟着翻', count(withHyst) <= 2 && count(plain) > n / 2,
+    `迟滞 ${count(withHyst)} 次 vs 只按门槛 ${count(plain)} 次`);
+
+  // 平滑是因果的：粗看前缀一致（buildDirection 已经整体验过，这里守 score 这一层）
+  const a1 = smoothScore(Float32Array.from([0.1, 0.9, -0.4, 0.2]));
+  const a2 = smoothScore(Float32Array.from([0.1, 0.9]));
+  ok('平滑只看过去：前两根的值不随后面的数据改变', a1[0] === a2[0] && a1[1] === a2[1],
+    `${Array.from(a1)} vs ${Array.from(a2)}`);
+}
+
 // ---- 6. 统计表自洽 ----
 {
   const sample = DIRECTION_SAMPLE;
@@ -227,9 +271,10 @@ function near(name: string, got: number, want: number, eps = 1e-9): void {
 }
 
 // ---- 7. 参数别被改坏 ----
-ok('窗口参数没变（改了要重跑 stats:direction）',
-  ER_WINDOW === 20 && ZONE_WINDOW === 20 && ATR_PERIOD === 14 && ADX_PERIOD === 14,
-  `ER ${ER_WINDOW} / ZONE ${ZONE_WINDOW} / ATR ${ATR_PERIOD} / ADX ${ADX_PERIOD}`);
+ok('窗口与迟滞参数没变（改了要重跑 stats:direction）',
+  ER_WINDOW === 20 && ZONE_WINDOW === 20 && ATR_PERIOD === 14 && ADX_PERIOD === 14
+  && SCORE_SMOOTH === 5 && EXIT_RATIO === 0.7,
+  `ER ${ER_WINDOW} / ZONE ${ZONE_WINDOW} / ATR ${ATR_PERIOD} / ADX ${ADX_PERIOD} / 平滑 ${SCORE_SMOOTH} / 迟滞 ${EXIT_RATIO}`);
 
 console.log(`\n${total - failed}/${total} 通过`);
 if (failed > 0) process.exit(1);

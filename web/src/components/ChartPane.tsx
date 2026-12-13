@@ -2211,6 +2211,9 @@ export default function ChartPane({
                   {legend.direction.state !== 'range' && <span className="badge-strength">
                     强度{legend.direction.strength}
                   </span>}
+                  {legend.direction.run > 1 && (
+                    <span className="badge-run">已持续 {legend.direction.run} 根</span>
+                  )}
                   {(() => {
                     if (legend.direction!.state === 'range') {
                       return <span className="badge-stat">不分方向 · 不参与统计</span>;

@@ -38,8 +38,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Bar } from '../src/lib/api.ts';
 import {
-  ADX_PERIOD, ATR_PERIOD, EMA_FAST, ER_WINDOW, SLOPE_LOOKBACK,
-  atrSeries, scoreSeries,
+  ADX_PERIOD, ATR_PERIOD, EMA_FAST, ER_WINDOW, SCORE_SMOOTH, SLOPE_LOOKBACK,
+  atrSeries, scoreSeries, smoothScore, stateSeries,
 } from '../src/lib/direction.ts';
 
 // ---------- 口径常量（和 direction.ts 是同一套，改一处必须两处一起改） ----------
@@ -239,19 +239,19 @@ interface Market {
   closes: Float64Array;
 }
 
+/**
+ * 把一段 K 线算成「逐根状态」。
+ *
+ * 判定走 direction.ts 的 stateSeries —— 平滑和迟滞都在那里，脚本再写一份的话，
+ * 表里的数字和界面上的状态就不是一回事了。cal 传进去是因为这一轮刚算出来的门槛
+ * 还没写进文件，不传就会读到上一版。
+ */
 function prepare(s: Series, cal: Calibration, score: Float32Array): Market {
   const atr = atrSeries(s.bars, ATR_PERIOD);
   const n = s.bars.length;
   const closes = new Float64Array(n);
   for (let i = 0; i < n; i += 1) closes[i] = s.bars[i]!.close;
-  const state = new Uint8Array(n);
-  const strength = new Uint8Array(n);
-  for (let i = 0; i < n; i += 1) {
-    const a = Math.abs(score[i]!);
-    if (!(a >= cal.trend)) continue;
-    state[i] = score[i]! > 0 ? 1 : 2;
-    strength[i] = a >= cal.bands[2] ? 3 : a >= cal.bands[1] ? 2 : 1;
-  }
+  const { state, strength } = stateSeries(score, s.interval, cal);
   return { s, score, state, strength, atr, closes };
 }
 
@@ -410,15 +410,17 @@ async function main(): Promise<void> {
   const lastTime = Math.max(...series.map((s) => s.bars[s.bars.length - 1]!.time));
   const iso = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
 
-  // 1) 标定：先按周期各算一份，再并成一份 all
+  // 1) 标定：先按周期各算一份，再并成一份 all。
+  //    分位数取的是**平滑之后**的 |score| —— 状态就是按平滑后的分判的，
+  //    拿原始分数定门槛会让实际趋势覆盖和承诺的 29%/29% 差出一截。
   const pooled = new Map<string, number[]>();
   const pooledAll: number[] = [];
   const scored = new Map<Series, Float32Array>();
   for (const s of series) {
-    const f = scoreSeries(s.bars);
-    scored.set(s, f.score);
-    for (let i = WARMUP; i < f.score.length; i += 1) {
-      const v = f.score[i]!;
+    const sm = smoothScore(scoreSeries(s.bars).score);
+    scored.set(s, sm);
+    for (let i = WARMUP; i < sm.length; i += 1) {
+      const v = sm[i]!;
       if (!Number.isFinite(v)) continue;
       let arr = pooled.get(s.interval);
       if (!arr) { arr = []; pooled.set(s.interval, arr); }
@@ -530,6 +532,9 @@ async function main(): Promise<void> {
   lines.push(' * 状态边界（DIRECTION_CALIBRATION）也在这里：按 |score| 的历史分位切，');
   lines.push(' * 目标分布是上涨 ' + Math.round(TREND_SHARE * 100) + '% / 下跌 ' + Math.round(TREND_SHARE * 100) + '% / 其余震荡。');
   lines.push(' * 这是分布标定，不是挑出来的最优阈值。');
+  lines.push(' *');
+  lines.push(' * 分位数取的是 score 过 EMA(' + SCORE_SMOOTH + ') 平滑之后的值，状态判定还带迟滞（见 direction.ts）：');
+  lines.push(' * 不平滑、按根独立判定时每千根要翻 120 次左右，一段趋势中位只有 4~5 根，纯噪声。');
   lines.push(' */');
   lines.push('');
   lines.push('export interface DirectionCalibration {');

@@ -529,6 +529,8 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .badge-direction.range em { color: var(--text-2); }
 /* 强度用中性色：它只是「偏得多明显」，不是更强的涨跌结论 */
 .badge-direction .badge-strength { color: var(--text-2); font-size: 9.5px; }
+/* 「已持续 N 根」同理：说明这段状态走了多久，不替方向背书 */
+.badge-direction .badge-run { color: var(--text-2); font-size: 9.5px; }
 .badge-direction .badge-stat { color: var(--text-2); }
 
 /* 图上有读数时，持仓摘要往下让 —— 两块都贴左上角，不让位就会叠在一起 */

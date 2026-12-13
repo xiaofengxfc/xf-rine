@@ -59,16 +59,18 @@ export default function DirectionStrip({ reading, interval, stat }: Props) {
           </span>
         )}
       </span>
-      {chips.map((c) => (
-        <span
-          key={c.key}
-          className={'dir-chip ' + (c.tone === 1 ? 'tone-up' : c.tone === -1 ? 'tone-down' : 'tone-flat')}
-          title={c.title}
-        >
-          <span className="dir-k">{c.label}</span>
-          <span className="dir-v">{c.value}</span>
-        </span>
-      ))}
+      {/*
+        持续多少根：加了迟滞后一段状态的中位长度是十几根，这个数字才读得懂 ——
+        刚翻过来的第 1 根和已经走了 40 根，可信度显然不一样。
+      */}
+      <span className="dir-chip tone-flat" title="这个状态已经连续多少根（含当前这根）">
+        <span className="dir-k">持续</span>
+        <span className="dir-v">{reading.run} 根</span>
+      </span>
+      {/*
+        实测紧跟在状态后面：这一行放不下时是横向滚动的，
+        滚出去的应该是右边那几个依据数值，而不是「这一档准不准」这句。
+      */}
       <span
         className={'dir-stat' + (stat && stat.tier > 0 ? ' edge' : '')}
         title={measured
@@ -80,6 +82,16 @@ export default function DirectionStrip({ reading, interval, stat }: Props) {
       >
         {statLine}
       </span>
+      {chips.map((c) => (
+        <span
+          key={c.key}
+          className={'dir-chip ' + (c.tone === 1 ? 'tone-up' : c.tone === -1 ? 'tone-down' : 'tone-flat')}
+          title={c.title}
+        >
+          <span className="dir-k">{c.label}</span>
+          <span className="dir-v">{c.value}</span>
+        </span>
+      ))}
     </div>
   );
 }

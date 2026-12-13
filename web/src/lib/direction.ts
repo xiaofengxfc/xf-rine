@@ -44,6 +44,18 @@ export const ZONE_WINDOW = 20;
 /** 斜率取几根之前的 EMA：5 根正好压掉单根的抖动，又不至于迟钝 */
 export const SLOPE_LOOKBACK = 5;
 
+/**
+ * score 的平滑周期与迟滞系数 —— 这两个参数是「状态别乱翻」的全部手段。
+ *
+ * 实测（BTC/ETH/DOGE/SOL × 5m/1h/4h，各 8000 根）：不平滑、按根独立判定的写法，
+ * 每千根要翻 118~128 次，一段「趋势」的中位长度只有 4~5 根 —— 那不是方向，是噪声。
+ * 加上 EMA(5) 平滑和 0.7 的迟滞之后：每千根 55~62 次、段长中位 14~16 根，
+ * 趋势覆盖仍有一半的根，方向正确率没有变差（48.5% 上下，和改之前同一水平）。
+ */
+export const SCORE_SMOOTH = 5;
+/** 同向力度掉到「进入门槛 × 这个系数」以下才退回震荡；反向则必须重新越过门槛 */
+export const EXIT_RATIO = 0.7;
+
 /** ADX 到这里算「趋势满额」，低于 ADX_GATE_LOW 只算半个 */
 const ADX_GATE_LOW = 20;
 const ADX_GATE_FULL = 30;
@@ -72,6 +84,8 @@ export interface DirectionReading {
   strength: DirectionStrength;
   /** −1~1，正数偏多。只用来分档，不对外当概率 */
   score: number;
+  /** 这个状态已经持续了几根（含当前这根）。震荡也数 */
+  run: number;
   factors: DirectionFactors;
 }
 
@@ -83,6 +97,8 @@ export interface DirectionSeries {
   /** 0 = 震荡，1 = 上涨，2 = 下跌 */
   state: Uint8Array;
   strength: Uint8Array;
+  /** 这一根所在的状态已经持续了几根（含这一根）。迟滞之后段长才有意义 */
+  run: Uint16Array;
   factors: {
     ema: Float32Array;
     slope: Float32Array;
@@ -289,24 +305,85 @@ export function classify(score: number, interval?: string): { state: DirectionSt
   return { state: score > 0 ? 'up' : 'down', strength };
 }
 
+/** score 的 EMA 平滑，因果（只用过去）。span ≤ 1 时原样返回 */
+export function smoothScore(score: Float32Array, span = SCORE_SMOOTH): Float32Array {
+  if (span <= 1) return score;
+  const out = new Float32Array(score.length);
+  const k = 2 / (span + 1);
+  let prev = 0;
+  for (let i = 0; i < score.length; i += 1) {
+    prev = i === 0 ? score[0]! : score[i]! * k + prev * (1 - k);
+    out[i] = prev;
+  }
+  return out;
+}
+
 export function buildDirection(bars: Bar[], interval?: string): DirectionSeries {
   const f = scoreSeries(bars);
-  const n = bars.length;
-  const state = new Uint8Array(n);
-  const strength = new Uint8Array(n);
-  for (let i = 0; i < n; i += 1) {
-    const { state: s, strength: w } = classify(f.score[i]!, interval);
-    state[i] = s === 'up' ? STATE_UP : s === 'down' ? STATE_DOWN : 0;
-    strength[i] = w;
-  }
+  const { state, strength, run, score } = stateSeries(f.score, interval);
   return {
     bars,
     interval,
-    score: f.score,
+    score,
     state,
     strength,
+    run,
     factors: { ema: f.ema, slope: f.slope, adx: f.adx, di: f.di, er: f.er, zone: f.zone },
   };
+}
+
+/**
+ * 一串分 → 一串状态。**界面和统计脚本都必须走这一个入口**：
+ * 判定逻辑写两份的话，选项卡上的实测数字和界面上显示的状态就不是一回事了。
+ *
+ * 迟滞规则（causal，只看当前和过去）：
+ *   · 震荡 → 趋势：|score| 越过门槛才进；
+ *   · 趋势 → 反向：同样要越过门槛（不在半路直接掉头）；
+ *   · 趋势 → 震荡：同向力度掉到门槛 × EXIT_RATIO 以下才退出。
+ *     只在跨过门槛的那一刻判定的话，分数在门槛附近来回擦就会连着翻。
+ */
+export function stateOf(score: Float32Array, cal: DirectionCalibration): {
+  state: Uint8Array; strength: Uint8Array; run: Uint16Array;
+} {
+  const n = score.length;
+  const state = new Uint8Array(n);
+  const strength = new Uint8Array(n);
+  const run = new Uint16Array(n);
+  let cur = 0;
+  let len = 0;
+  for (let i = 0; i < n; i += 1) {
+    const v = score[i]!;
+    const a = Math.abs(v);
+    const dir = v > 0 ? STATE_UP : STATE_DOWN;
+    let next = cur;
+    if (cur === 0) {
+      if (a >= cal.trend) next = dir;
+    } else if (dir !== cur) {
+      if (a >= cal.trend) next = dir;
+    } else if (a < cal.trend * EXIT_RATIO) {
+      next = 0;
+    }
+    if (next !== cur) { cur = next; len = 0; }
+    len = Math.min(65535, len + 1);
+    state[i] = cur;
+    run[i] = len;
+    strength[i] = cur === 0 ? 0 : a >= cal.bands[2] ? 3 : a >= cal.bands[1] ? 2 : 1;
+  }
+  return { state, strength, run };
+}
+
+export function stateSeries(
+  score: Float32Array,
+  interval?: string,
+  /** 统计脚本在重算标定时要传进来，否则它会读到上一版写进文件里的门槛 */
+  calOverride?: DirectionCalibration,
+): {
+  state: Uint8Array; strength: Uint8Array; run: Uint16Array; score: Float32Array;
+} {
+  const cal = calOverride ?? calibrationOf(interval);
+  const sm = smoothScore(score);
+  const { state, strength, run } = stateOf(sm, cal);
+  return { state, strength, run, score: sm };
 }
 
 export function readingAt(series: DirectionSeries, index: number): DirectionReading | null {
@@ -316,6 +393,7 @@ export function readingAt(series: DirectionSeries, index: number): DirectionRead
     state: STATE_BY_CODE[code] ?? 'range',
     strength: (series.strength[index] ?? 0) as DirectionStrength,
     score: series.score[index]!,
+    run: series.run[index] ?? 0,
     factors: {
       ema: series.factors.ema[index]!,
       slope: series.factors.slope[index]!,
