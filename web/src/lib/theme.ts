@@ -107,16 +107,6 @@ export interface ChartColors {
   /** 挂着没成交的限价单 */
   pending: string;
   /**
-   * 形态标记：看涨用绿色、看跌用红色，画在 K 线下方。
-   *
-   * 以前这里是中性紫点 —— 理由写在 patterns.ts 文件头：7 万根实测里没有一个形态在 BH 校正后有
-   * 正向方向增量。改成带方向的箭头是按产品要求来的，那个理由仍然有效，所以箭头只是把
-   * 「教科书怎么说」画出来，实测胜率和基准照样跟在读数卡片、列表里，不把它当信号。
-   * 这两色刻意和 K 线实体用同一个 up/down：同一个「涨」在整页里只该有一种绿。
-   */
-  patternBull: string;
-  patternBear: string;
-  /**
    * 点按钉住某一根时的十字线。
    *
    * 常规那条 0.36 的灰线压在 K 线上几乎看不出来，而这时指针可能已经离开了，
@@ -148,8 +138,6 @@ const CHART: Record<Theme, ChartColors> = {
     stop: 'rgba(255,95,109,0.82)',
     target: 'rgba(46,211,160,0.82)',
     pending: '#a885ff',
-    patternBull: 'rgba(46,211,160,0.9)',
-    patternBear: 'rgba(255,95,109,0.9)',
     crosshairTouch: 'rgba(186,198,216,0.9)',
   },
   light: {
@@ -174,8 +162,6 @@ const CHART: Record<Theme, ChartColors> = {
     stop: 'rgba(217,45,75,0.85)',
     target: 'rgba(14,143,98,0.85)',
     pending: '#7c3aed',
-    patternBull: 'rgba(14,143,98,0.9)',
-    patternBear: 'rgba(217,45,75,0.9)',
     crosshairTouch: 'rgba(43,53,70,0.88)',
   },
 };

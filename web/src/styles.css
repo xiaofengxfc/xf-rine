@@ -474,7 +474,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .pm-foot { padding: 5px 8px 2px; font-size: 10px; color: var(--text-2); }
 
 /**
- * 图上那一格读数（O/H/L/C + 成交量 + 形态）。
+ * 图上那一格读数（O/H/L/C + 成交量 + 方向状态）。
  *
  * 原来是一整颗「药丸」：一行字、999px 圆角、半透明底。四个价格加成交量一行 300px
  * 起步，剩下的字被挤到第二行，圆角又把两头切掉一块，底下的 K 线还从半透明里透出来。
@@ -504,7 +504,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .chart-badge .down { color: var(--down); }
 /* 钉住的那一格：边框亮一点，表示「这一格先留着」 */
 .chart-badge.pinned { border-color: var(--line); background: var(--overlay-1); }
-.chart-badge .cb-pattern { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.chart-badge .cb-direction { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
 /**
  * 卡片上的小按钮。整张卡片是 pointer-events: none（它压在 K 线上，不能吃掉拖图手势），
  * 所以按钮这一行要把鼠标事件重新打开，否则点不动。
@@ -521,12 +521,15 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   padding: 3px 11px;
 }
 .chart-badge .cb-act:hover { color: var(--text-0); border-color: var(--bg-4); }
-.badge-pattern { display: inline-flex; align-items: baseline; gap: 5px; color: var(--text-1); }
-.badge-pattern em { font-style: normal; font-weight: 600; }
-/* 方向用中性色：那是教科书的说法，不替数据下结论。实测数字跟在后面，才是能不能当真的依据 */
-.badge-pattern.bull em,
-.badge-pattern.bear em { color: var(--text-1); }
-.badge-pattern .badge-stat { color: var(--text-2); }
+.badge-direction { display: inline-flex; align-items: baseline; gap: 5px; color: var(--text-1); }
+.badge-direction em { font-style: normal; font-weight: 600; }
+/* 状态色和 K 线实体同一套涨跌色：同一个「涨」在整页里只该有一种绿 */
+.badge-direction.up em { color: var(--up); }
+.badge-direction.down em { color: var(--down); }
+.badge-direction.range em { color: var(--text-2); }
+/* 强度用中性色：它只是「偏得多明显」，不是更强的涨跌结论 */
+.badge-direction .badge-strength { color: var(--text-2); font-size: 9.5px; }
+.badge-direction .badge-stat { color: var(--text-2); }
 
 /* 图上有读数时，持仓摘要往下让 —— 两块都贴左上角，不让位就会叠在一起 */
 .chart-wrap.has-readout .chart-pos { top: 62px; }
@@ -638,8 +641,13 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 }
 .levels-strip.dragging { cursor: grabbing; user-select: none; }
 
-/* 最近形态：图上标记只标位置，形态名、教科书方向、实测胜率都在这一行写清楚 */
-.patterns-strip {
+/**
+ * 方向状态条：结论 → 依据 → 实测，排成一行。
+ *
+ * 横向滚动而不是换行：窄屏上换行会把「实测」那一句挤到第二行，而它恰恰是最该被看见的
+ * —— 状态说不说得出所以然，全靠后面那几个数字。所以宁可滑，不折叠。
+ */
+.dir-strip {
   flex: none;
   display: flex;
   align-items: center;
@@ -649,43 +657,49 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: nowrap;
 }
-.patterns-strip::-webkit-scrollbar { display: none; }
-/* 放不下时两端渐隐，暗示还有内容；同时给鼠标用户一个可拖的手型 */
-.patterns-strip.scrollable {
-  cursor: grab;
-  mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
-}
-.patterns-strip.dragging { cursor: grabbing; user-select: none; }
-.ps-label {
+.dir-strip::-webkit-scrollbar { display: none; }
+.dir-label {
   flex: none;
   font-size: 10px; color: var(--text-2); letter-spacing: 0.04em;
 }
-.ps-item {
+.dir-state {
   flex: none;
-  display: inline-flex; align-items: baseline; gap: 6px;
-  /* 这一条现在是按钮：点一下就定位到图上那一根，所以要把浏览器默认的按钮样式清掉 */
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 9px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--bg-2);
+  font-weight: 600;
+}
+.dir-state.up { color: var(--up); }
+.dir-state.down { color: var(--down); }
+.dir-state.range { color: var(--text-1); }
+/* 强度三点：只表示「偏得多明显」，不跟着涨跌上色 */
+.dir-dots { display: inline-flex; gap: 2px; align-items: center; }
+.dir-dots i { display: block; width: 4px; height: 4px; border-radius: 50%; background: var(--text-2); opacity: 0.35; }
+.dir-dots i.on { opacity: 1; background: currentColor; }
+.dir-chip {
+  flex: none;
+  display: inline-flex; align-items: baseline; gap: 5px;
   padding: 3px 8px 4px;
   border-radius: 999px;
   border: 1px solid var(--line-soft);
   background: var(--bg-2);
-  font-family: var(--mono); font-size: 10.5px; line-height: 1.6;
 }
-.ps-item .ps-time { color: var(--text-2); }
-.ps-item .ps-name { color: var(--text-0); font-weight: 600; }
-.ps-item .ps-dir { font-weight: 600; }
-/* 列表里的方向字同样用中性色：图上的箭头是教科书的颜色，这里的文字不必再喊一遍 */
-.ps-item.bull .ps-dir,
-.ps-item.bear .ps-dir { color: var(--text-1); }
-/* 实测胜率 / 基准，压得比名字淡一档：是背景信息，不是结论 */
-.ps-item .ps-stat { color: var(--text-2); font-size: 10px; }
-/* 不比基准高的形态把数字再压一档：它不构成任何方向暗示 */
-.ps-item .ps-stat.flat { opacity: 0.72; }
-.ps-item:hover { border-color: var(--line); background: var(--bg-3); }
-.ps-item:active { background: var(--bg-4); }
+.dir-k { color: var(--text-2); font-size: 10px; }
+.dir-v { color: var(--text-0); }
+/* 单项自己的倾向跟着涨跌色，但只有一个分量，不会有「整体结论」的观感 */
+.dir-chip.tone-up .dir-v { color: var(--up); }
+.dir-chip.tone-down .dir-v { color: var(--down); }
+.dir-chip.tone-flat .dir-v { color: var(--text-1); }
+.dir-stat { flex: none; color: var(--text-2); font-size: 10px; }
+/* 通过校正的格子才加亮：其余一律压暗，别让「没增量」读起来像结论 */
+.dir-stat.edge { color: var(--text-1); }
 
 .lv {
   position: relative;

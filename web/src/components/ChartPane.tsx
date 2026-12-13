@@ -10,10 +10,7 @@ import {
   CrosshairMode,
   LineStyle,
   TickMarkType,
-  createSeriesMarkers,
   type IChartApi,
-  type ISeriesMarkersPluginApi,
-  type SeriesMarker,
   type Time,
   type IPriceLine,
   type ISeriesApi,
@@ -41,9 +38,12 @@ import { fmtDate, fmtMoney, fmtPct, fmtPrice, fmtTime, fmtVolume } from '../lib/
 import { chartColors, getTheme, useTheme, type ChartColors } from '../lib/theme.ts';
 import { useCandleStyle } from '../lib/chartStyle.ts';
 import { useChartPriceLines } from '../hooks/useChartPriceLines.ts';
-import { groupHitsByIndex, scanPatterns, thinHits, type PatternHit, type PatternScan } from '../lib/patterns.ts';
+import {
+  buildDirection, latestReading, readingAt, stateLabel, statOf,
+  type DirectionReading, type DirectionSeries,
+} from '../lib/direction.ts';
 import { hitTestTap } from '../lib/chartTap.ts';
-import PatternsStrip from './PatternsStrip.tsx';
+import DirectionStrip from './DirectionStrip.tsx';
 
 /**
  * 坐标轴上的字用等宽字体。
@@ -137,15 +137,13 @@ function readMode(): ChartMode {
 }
 
 /**
- * 形态标注默认开着。关掉之后图上不画箭头、下面那条列表也一起收起来 ——
- * 只收一半的话，关掉开关还能在列表里看到东西，会让人以为开关没生效。
+ * 方向条默认开着。关掉之后图上不再给状态读数，下面那条带子也一起收起来 ——
+ * 只收一半的话，关掉开关还能在带子上看到状态，会让人以为开关没生效。
  */
-const PATTERNS_KEY = 'xf-rine:chart:patterns';
-function readPatterns(): boolean {
-  try { return localStorage.getItem(PATTERNS_KEY) !== '0'; } catch { return true; }
+const DIRECTION_KEY = 'xf-rine:chart:direction';
+function readDirectionOn(): boolean {
+  try { return localStorage.getItem(DIRECTION_KEY) !== '0'; } catch { return true; }
 }
-/** 形态关掉时复用的空数组：不要每次渲染都新建一个，下游的 effect 会跟着白跑 */
-const EMPTY_HITS: PatternHit[] = [];
 
 /**
  * 指针按下去、还没抬起来（或者刚抬起来）多快算「一次点按」。
@@ -330,19 +328,6 @@ export default function ChartPane({
   const lineRef = useRef<ISeriesApi<'Line'> | null>(null);
   const volRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const dmRef = useRef<DrawingManager | null>(null);
-  /**
-   * 形态标记有三套，分别挂在 K 线 / 美国线 / 收盘价折线上。
-   *
-   * 库不会画「隐藏序列」上的标记：只挂 K 线一套的话，切到折线画法（成交稀疏的
-   * 合约会自动切过去）箭头就全没了。所以三条序列各挂一套，只往当前可见的那条上放。
-   */
-  const markersRef = useRef<{
-    price: ISeriesMarkersPluginApi<Time>;
-    bar: ISeriesMarkersPluginApi<Time>;
-    line: ISeriesMarkersPluginApi<Time>;
-  } | null>(null);
-  /** 上一次真正写进图表的箭头签名。形态集合没变就不重建（见下面箭头那条 effect） */
-  const markerSigRef = useRef('');
   const levelLinesRef = useRef<IPriceLine[]>([]);
 
   const barsRef = useRef<Bar[]>(bars);
@@ -514,7 +499,7 @@ export default function ChartPane({
 
   /** 画法偏好。默认自动：视口里平价线过半就改画折线 */
   const [mode, setMode] = useState<ChartMode>(readMode);
-  const [showPatterns, setShowPatterns] = useState(readPatterns);
+  const [showDirection, setShowDirection] = useState(readDirectionOn);
   const candleStyle = useCandleStyle();
   const flatShare = sparse ? sparse.flat / Math.max(1, sparse.count) : 0;
   const drawMode: 'candle' | 'line' = candleStyle === 'american' ? 'candle' : mode === 'auto'
@@ -525,55 +510,42 @@ export default function ChartPane({
     setMode(next);
     try { localStorage.setItem(MODE_KEY, next); } catch { /* 存不了就算了 */ }
   }, []);
-  const pickPatterns = useCallback((next: boolean) => {
-    setShowPatterns(next);
-    try { localStorage.setItem(PATTERNS_KEY, next ? '1' : '0'); } catch { /* 存不了就算了 */ }
+  const pickDirection = useCallback((next: boolean) => {
+    setShowDirection(next);
+    try { localStorage.setItem(DIRECTION_KEY, next ? '1' : '0'); } catch { /* 存不了就算了 */ }
   }, []);
 
   /**
-   * 形态识别。
+   * 方向读数。
    *
-   * 拿原始 K 线算，不是撑开过的画图版：撑开改的是 high/low，而影线比例正是
-   * 这几条规则要量的东西 —— 拿画图版去算，平价线会被硬撑成「有下影线」。
+   * 拿原始 K 线算，不是撑开过的画图版：撑开改的是 high/low，而 ADX、区间位置、
+   * 效率比量的正是这两条线 —— 拿画图版去算，平价线会被硬撑出一段不存在的波幅。
    *
-   * 增量扫描：实时行情每次只动最后一根，从第一根没变的 K 线往前退几根重算就行。
-   *
-   * 结果按「品种:周期」各存一份：只留一份的话，切到别的币再切回来（缓存里是两万根）
-   * 会因为对不上而退回整段重算 —— 库引擎扫两万根要一秒，界面会明显卡一下。
+   * 不需要形态识别那套增量重算：均线、ADX、效率比都是因果指标，第 i 根只用 i 之前的数据，
+   * 整段算一遍和只算最后几根结果一致。两万根一次算完是毫秒级，跟得上 300ms 的行情刷新。
    */
-  const patternScansRef = useRef(new Map<string, PatternScan>());
-  const scanKey = `${research ? 'research:' : ''}${contract}:${interval}`;
-  const patternHits = useMemo<PatternHit[]>(() => {
-    if (!showPatterns) return EMPTY_HITS;
-    const scans = patternScansRef.current;
-    // 参数依次是：周期（趋势灵敏度和展示门槛跟着它走）、只要展示的
-    const scan = scanPatterns(scans.get(scanKey) ?? null, bars, interval, true);
-    scans.set(scanKey, scan);
-    // 只留最近 6 个，别让切过的每个品种都攥着两万根
-    if (scans.size > 6) {
-      const oldest = scans.keys().next().value;
-      if (oldest && oldest !== scanKey) scans.delete(oldest);
-    }
-    return scan.hits;
-  }, [bars, showPatterns, scanKey]);
-  /**
-   * 画到图上的那批：在识别结果上再做一次稀疏化（至少隔 3 根），
-   * 否则 5m 上「吞没」能把一屏标满。角标、箭头、图下列表都用这一份，口径一致。
-   */
-  const shownHits = useMemo(() => thinHits(patternHits), [patternHits]);
-  /**
-   * 点按要用的那一份：不稀疏化，每根都留一个最好的形态。
-   *
-   * 图上标的只是稀疏之后那一批。手指点在箭头正上方那根时，命中的可能是被稀疏掉的形态 ——
-   * 点开只看到「没有形态」，看起来就是「点了没反应」。所以手指走这一份全量的。
-   */
-  const tappableHits = useMemo(
-    () => (showPatterns ? groupHitsByIndex(patternHits) : new Map<number, PatternHit>()),
-    [patternHits, showPatterns],
+  const direction = useMemo<DirectionSeries | null>(
+    () => (showDirection ? buildDirection(bars, interval) : null),
+    [bars, showDirection, interval],
   );
-  /** 上面那份按时间索引的，建图那个 effect 只挂一次监听，走 ref 读最新的 */
-  const tappableRef = useRef<Map<number, PatternHit>>(new Map());
-  tappableRef.current = tappableHits;
+  const directionRef = useRef<DirectionSeries | null>(null);
+  directionRef.current = direction;
+  /**
+   * 按时间取某一根的读数。
+   *
+   * 走 ref：建图那个 effect 只挂一次十字线回调，读不到后来才建的 series。
+   * 下标从时间二分开（bars 里已经有这一列有序时间），不另建一张两万项的表。
+   */
+  const directionAt = useCallback((time: number): DirectionReading | null => {
+    const series = directionRef.current;
+    if (!series) return null;
+    const index = firstIndexAtOrAfter(series.bars, time);
+    const bar = series.bars[index];
+    return bar && bar.time === time ? readingAt(series, index) : null;
+  }, []);
+  /** 最新那一根的状态：底部那条带子说的是「现在」，不是十字线停的那一根 */
+  const directionNow = useMemo(() => (direction ? latestReading(direction) : null), [direction]);
+  const directionStat = directionNow ? statOf(directionNow.state, directionNow.strength) : null;
   /**
    * 点按要用的那一列时间。
    *
@@ -587,14 +559,6 @@ export default function ChartPane({
   }, [bars]);
   const tapShapeRef = useRef(tapShape);
   tapShapeRef.current = tapShape;
-  /** 十字线停在哪根，就按时间找它的形态。走 ref：那个回调建图时只挂一次 */
-  const patternMapRef = useRef<Map<number, PatternHit>>(new Map());
-  const patternMap = useMemo(() => {
-    const map = new Map<number, PatternHit>();
-    for (const h of shownHits) map.set(h.time, h);
-    return map;
-  }, [shownHits]);
-  patternMapRef.current = patternMap;
   const [tool, setTool] = useState<DrawingKind | null>(null);
   /** 视口已经贴到最左边那根了。到头说明只在贴边时才显示，不然一开页面就挂在图上 */
   const [atEdge, setAtEdge] = useState(false);
@@ -602,8 +566,8 @@ export default function ChartPane({
   const [closing, setClosing] = useState<string | null>(null);
   const [legend, setLegend] = useState<{
     o: number | null; h: number | null; l: number | null; c: number; v: number; turnover: boolean; t: number;
-    /** 这一根识别出的形态。没有命中就是 null，角标里不占位置 */
-    pattern: PatternHit | null;
+    /** 这一根当时的方向状态。开关关着、或者数据还没起来时是 null，角标里不占位置 */
+    direction: DirectionReading | null;
   } | null>(null);
   /**
    * 点按钉住的那一根。指针一移开，十字线挑的那一根就不作数了 ——
@@ -862,7 +826,7 @@ export default function ChartPane({
        * 所以差一根以内都当作同一根，真移开两格以上才让位。
        */
       if (syncingCrosshairRef.current) {
-        // 这一下是我们自己摆的十字线（见 tapHit / pickPattern），别把它当成「用户移到别处」
+        // 这一下是我们自己摆的十字线（见 tapHit），别把它当成「用户移到别处」
         syncingCrosshairRef.current = false;
       } else if (hold) {
         const holdIndex = firstIndexAtOrAfter(barsRef.current, hold.t);
@@ -892,7 +856,7 @@ export default function ChartPane({
         v: raw ? (raw.turnover ?? raw.volume) : v?.value ?? 0,
         turnover: raw ? raw.turnover != null : volumeBar?.time === time && volumeBar.turnover != null,
         t: time,
-        pattern: patternMapRef.current.get(time) ?? null,
+        direction: directionAt(time),
       });
     };
     chart.subscribeCrosshairMove(readout);
@@ -928,7 +892,7 @@ export default function ChartPane({
       /**
        * 钉住的是同一根：收掉。
        *
-       * 先判这个、再算别的，是因为「再点一次收起」只该看位置 —— 同一根上形态有没有变、
+       * 先判这个、再算别的，是因为「再点一次收起」只该看位置 —— 同一根上状态有没有变、
        * 数据有没有刷过，都不影响「这一下是取消」这件事。
        */
       if (pinnedRef.current?.t === bar.time) {
@@ -938,13 +902,6 @@ export default function ChartPane({
         settle();
         return;
       }
-      /**
-       * 形态取「不稀疏化」的那一份：图上标的只是稀疏之后那一批，点在箭头正上方那根时，
-       * 命中的可能是被稀疏掉的形态 —— 用稀疏那份的话，点开只会看到「没有形态」。
-       * 顺带一提：点在 K 线身上、而这一根正好有形态时，形态那一段照样给出来 ——
-       * 用户是冲这一根来的，旁边那个箭头只是同一根上的标记，藏起来还要再点一次。
-       */
-      const pattern = tappableRef.current.get(bar.time) ?? patternMapRef.current.get(bar.time) ?? null;
       /**
        * 读数在这里自己算一遍，不等十字线事件。
        *
@@ -960,7 +917,9 @@ export default function ChartPane({
         v: bar.turnover ?? bar.volume,
         turnover: bar.turnover != null,
         t: bar.time,
-        pattern,
+        // 点历史某一根时给的是**那一根当时**的状态，不是「现在的状态」——
+        // 这正是这个功能能看的地方：趋势是什么时候翻的
+        direction: directionAt(bar.time),
       });
       /**
        * 十字线的纵向位置用这根 K 线的收盘价，不用手指的高度：
@@ -1026,17 +985,6 @@ export default function ChartPane({
         }));
       }
       return snapOut;
-    };
-
-    /**
-     * 形态箭头。三条序列各挂一套（原因见 markersRef），换币种/换周期整张图重建时一起重建。
-     * autoScale 关掉：箭头贴着影线画，不该把价格轴撑开 —— 否则出现一个信号，
-     * 整张图就往下缩一下，看着像画面自己跳了。
-     */
-    const markers = {
-      price: createSeriesMarkers(price, [], { autoScale: false }),
-      bar: createSeriesMarkers(bar, [], { autoScale: false }),
-      line: createSeriesMarkers(line, [], { autoScale: false }),
     };
 
     const dm = new DrawingManager(chart, price, {
@@ -1277,9 +1225,6 @@ export default function ChartPane({
     lineRef.current = line;
     volRef.current = vol;
     dmRef.current = dm;
-    markersRef.current = markers;
-    // 新图还没有箭头：签名作废，让箭头那条 effect 重新挂一遍
-    markerSigRef.current = '';
 
     return () => {
       for (const u of unsubs) u();
@@ -1303,15 +1248,11 @@ export default function ChartPane({
       /**
        * 图要重建了（换币种 / 换周期）：读数跟着作废。
        *
-       * 不清的话，换到别的周期之后左上角还挂着上一个周期的数字和形态，
+       * 不清的话，换到别的周期之后左上角还挂着上一个周期的数字和方向状态，
        * 而且已经没人能把它收掉了 —— 新图的手势监听还不认识这一格。
        */
       setPinned(null);
       setLegend(null);
-      markers.price.detach();
-      markers.bar.detach();
-      markers.line.detach();
-      markersRef.current = null;
       dm.destroy();
       chart.remove();
       chartRef.current = null;
@@ -1944,61 +1885,6 @@ export default function ChartPane({
     // paintEpoch：缩放换了档，平价线要按新当量重画一遍
   }, [bars, resetKey, storageKey, theme, paintEpoch]);
 
-  /**
-   * 形态标记跟着 K 线和主题刷新。
-   *
-   * 必须排在写 K 线那条 effect 后面：同一个 commit 里 effect 按声明顺序执行，
-   * 先有 K 线再挂标记；反过来的话，新建的图会先收到一批「时间点还没数据」的标记。
-   *
-   * 标记画成箭头：看涨类绿色尖朝上、看跌类红色尖朝下 —— 那是**教科书**的说法。
-   *
-   * 要说清楚的部分：7 万根实测里没有一个形态在 BH 校正后有正向方向增量（见 patterns.ts 文件头）。
-   * 所以箭头只负责「这根出现过哪一类形态、书上怎么归类」，实测胜率和基准照旧跟在读数卡片和
-   * 图下列表里。箭头和 K 线实体同色系，是为了让整页只有一个「涨」和一个「跌」，不是为了说它会涨。
-   */
-  useEffect(() => {
-    const plugins = markersRef.current;
-    if (!plugins) return;
-    const c = chartColors(theme);
-    const american = candleStyle === 'american';
-    const target = american ? plugins.bar : drawMode === 'line' ? plugins.line : plugins.price;
-    /**
-     * 行情每 300ms 换一次 bars，但形态集合几乎不动。两万根里稀疏化后也有几千个箭头，
-     * 每帧重建一遍是白烧 CPU —— 算个便宜的签名，没变就直接返回。
-     */
-    let hash = shownHits.length;
-    for (const h of shownHits) {
-      hash = (hash * 31 + h.time + h.id.length) | 0;
-    }
-    const targetTag = target === plugins.bar ? 'b' : target === plugins.line ? 'l' : 'p';
-    const sig = [
-      theme, storageKey, targetTag, shownHits.length,
-      shownHits[0]?.time ?? 0, shownHits[shownHits.length - 1]?.time ?? 0, hash,
-    ].join('|');
-    if (sig === markerSigRef.current) return;
-    markerSigRef.current = sig;
-    const markerSize = 0.6;
-    /**
-     * 方向跟着形态的教科书语义走：bull 画 arrowUp（绿），bear 画 arrowDown（红）。
-     *
-     * 形状本身也带方向，不只靠颜色 —— 红绿色盲看到的是「朝上」和「朝下」，
-     * 两种都认得出来；只有颜色的话，他们看到的两个箭头一模一样。
-     */
-    const list: SeriesMarker<Time>[] = shownHits.map((h) => ({
-      time: h.time as UTCTimestamp,
-      // 画在 K 线下方：不和实体抢地方，一根挨一根时也读得出「这一段连着几个形态」
-      position: 'belowBar',
-      shape: h.direction === 'bull' ? 'arrowUp' : 'arrowDown',
-      color: h.direction === 'bull' ? c.patternBull : c.patternBear,
-      size: markerSize,
-    }));
-    // 另外两套清空：切回 K 线时不能留下上一次的箭头
-    for (const p of [plugins.price, plugins.bar, plugins.line]) if (p !== target) p.setMarkers([]);
-    target.setMarkers(list);
-    // storageKey 也是依赖：切周期会重建图表，新图要把同一批箭头重新挂上；
-    // 画法（drawMode）决定了该挂在哪条序列上
-  }, [shownHits, theme, storageKey, drawMode, candleStyle]);
-
   // ---- 视口记忆；往回拖到底时向上要一页更早的 K 线 ----
   useEffect(() => {
     const chart = chartRef.current;
@@ -2197,52 +2083,6 @@ export default function ChartPane({
     setMenu({ x, y, price: snapped, time });
   }, []);
 
-  /** 形态列表里点一条：把视口挪到那一根上，再像点图一样钉住它 */
-  const pickPattern = useCallback((time: number) => {
-    const chart = chartRef.current;
-    const price = priceRef.current;
-    if (!chart || !price) return;
-    const bar = barsRef.current.find((b) => b.time === time);
-    if (!bar) return;
-    try {
-      /**
-       * 「看不看得见」按坐标判，不按 timeToCoordinate 是否为 null 判。
-       *
-       * 那个接口只要这段时间在数据里就会给出坐标，哪怕它落在可视区外面 ——
-       * 于是「列表里点一条很久以前的形态」时视口一动不动。
-       * 更麻烦的是下一步：setCrosshairPosition 会把越界的下标**钳到可视区边缘**，
-       * 十字线停在别的一根上，读数立刻被判成「换了一根」，钉住状态当场被清掉 ——
-       * 表现就是「点了列表没定位、连读数也没了」。
-       */
-      const paneWidth = chart.timeScale().width();
-      const coord = chart.timeScale().timeToCoordinate(time as UTCTimestamp);
-      const range = chart.timeScale().getVisibleLogicalRange();
-      const offscreen = coord === null || coord < 0 || coord > paneWidth;
-      if (offscreen && range) {
-        const width = Math.max(30, range.to - range.from);
-        const index = firstIndexAtOrAfter(barsRef.current, time);
-        chart.timeScale().setVisibleLogicalRange({
-          from: index - width / 2,
-          to: index + width / 2,
-        });
-      }
-      syncingCrosshairRef.current = true;
-      chart.setCrosshairPosition(bar.close, time as UTCTimestamp, price);
-    } catch { /* 图还没准备好 */ }
-    setLegend({
-      o: bar.open, h: bar.high, l: bar.low, c: bar.close,
-      v: bar.turnover ?? bar.volume,
-      turnover: bar.turnover != null,
-      t: bar.time,
-      pattern: patternMapRef.current.get(time) ?? null,
-    });
-    // 列表里点的那条就是形态，读数卡片直接展开形态那一段
-    setPinned({ t: bar.time });
-    // 这一次点击没落在 canvas 上，图的「手指还按着」标记不会自己松开：
-    // 不松的话，之后来新 K 线时视口一直不跟随（手势期间不写视口，见 placeView）
-    settleRef.current?.();
-  }, []);
-
   // 仓没了就把「确认平掉」收掉，别让人对着已经不在的数字点确认
   useEffect(() => {
     if (closing && !positions.some((x) => x.direction === closing)) setClosing(null);
@@ -2284,13 +2124,13 @@ export default function ChartPane({
         ))}
         <div className="tool-divider" />
         <button
-          className={`tool-btn ${showPatterns ? 'on' : ''}`}
-          title={showPatterns
-            ? '正在标形态：绿色↑ 表示教科书看涨的形态，红色↓ 表示看跌。点一下箭头（或那根 K 线）就出形态名和实测胜率，再点一下关掉'
-            : '在 K 线上标出识别到的经典形态（箭头是教科书的说法，实测胜率在读数和图下列表里）'}
-          onClick={() => pickPatterns(!showPatterns)}
+          className={`tool-btn ${showDirection ? 'on' : ''}`}
+          title={showDirection
+            ? '正在显示行情方向：图下那条带子给当前状态、各项依据和这一档的实测。点图上任意一根，读数角标会给出那一根当时的状态'
+            : '显示行情方向状态条（上涨趋势 / 下跌趋势 / 震荡 + 强弱），数据不足时底部不出带子'}
+          onClick={() => pickDirection(!showDirection)}
         >
-          形态
+          方向
         </button>
         {!research && (<>
         <div className="tool-divider" />
@@ -2363,19 +2203,26 @@ export default function ChartPane({
             <div className="cb-vol">
               V {fmtVolume(legend.v)}{legend.turnover ? ' USDT' : ''} · <span className="dim">{fmtTime(legend.t)}</span>
             </div>
-            {legend.pattern && (
-              <div className="cb-pattern">
-                <span className={`badge-pattern ${legend.pattern.direction}`}>
-                  {legend.pattern.name}
-                  {/* 方向写成「教科书语义」，紧跟着实测数字：否则「看涨」两个字会被当成结论 */}
-                  <em>{legend.pattern.direction === 'bull' ? '书上说看涨' : '书上说看跌'}</em>
-                  {legend.pattern.stat
-                    ? <span className="badge-stat">
-                        胜率{Math.round(legend.pattern.stat.win * 100)}% · 基准
-                        {Math.round(legend.pattern.stat.base * 100)}%
-                        {legend.pattern.stat.excess > 0 ? '' : ' · 无增量'}
-                      </span>
-                    : <span className="badge-stat">暂无统计</span>}
+            {legend.direction && (
+              <div className="cb-direction">
+                <span className={`badge-direction ${legend.direction.state}`}>
+                  {/* 状态跟着这一根：点很久以前的一根，看到的是那一根当时的状态 */}
+                  <em>{stateLabel(legend.direction.state)}</em>
+                  {legend.direction.state !== 'range' && <span className="badge-strength">
+                    强度{legend.direction.strength}
+                  </span>}
+                  {(() => {
+                    if (legend.direction!.state === 'range') {
+                      return <span className="badge-stat">不分方向 · 不参与统计</span>;
+                    }
+                    const stat = statOf(legend.direction!.state, legend.direction!.strength);
+                    return stat
+                      ? <span className="badge-stat">
+                          这一档实测 {Math.round(stat.win * 100)}% · 基准 {Math.round(stat.base * 100)}%
+                          {stat.tier > 0 ? '' : ' · 未过校正'}
+                        </span>
+                      : <span className="badge-stat">这一档暂无实测</span>;
+                  })()}
                 </span>
               </div>
             )}
@@ -2545,10 +2392,10 @@ export default function ChartPane({
       </div>
 
       {/*
-        形态列表：图上那个箭头不好瞄的时候，从这里点一条 —— 点一下就把视口挪到那一根、
-        把十字线摆上去、读数卡片展开形态。小窗口里这条比「点箭头」容易得多。
+        方向状态条说的是「现在」：最新那一根的状态、五项依据、这一档的实测。
+        历史某一根的状态在左上角读数里 —— 点哪根给哪根，用来回看趋势是什么时候翻的。
       */}
-      {showPatterns && <PatternsStrip hits={shownHits} onPick={pickPattern} />}
+      {showDirection && <DirectionStrip reading={directionNow} interval={interval} stat={directionStat} />}
     </>
   );
 }
