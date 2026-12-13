@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { jget, jsend } from '../lib/api.ts';
-import { apiUrl, authHeaders } from '../lib/endpoint.ts';
 import ContractPicker from './ContractPicker.tsx';
 import type {
   QuantCatalog, QuantCondition, QuantSpec, QuantVerdict,
@@ -219,9 +218,9 @@ export default function QuantDesk({ canRun, onToast }: Props) {
       // 提示词策略要问很多次模型，超时给足；规则策略搜索过程会流式汇报候选进度
       const timeout = kind === 'prompt' ? 900_000 : 300_000;
       const signal = AbortSignal.timeout(timeout);
-      const res = await fetch(apiUrl('/api/quant/backtest/stream'), {
+      const res = await fetch('/api/quant/backtest/stream', {
         method: 'POST',
-        headers: { Accept: 'application/x-ndjson', 'Content-Type': 'application/json', ...authHeaders() },
+        headers: { Accept: 'application/x-ndjson', 'Content-Type': 'application/json' },
         body: JSON.stringify({ contract, interval: tf, capital, spec, kind, prompt }),
         signal,
       });

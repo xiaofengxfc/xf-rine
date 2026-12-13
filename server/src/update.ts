@@ -3,8 +3,8 @@ import { netFetch } from './net.js';
 /**
  * 客户端的自动更新：查 GitHub 的 Release，挑出该装哪个包，判断要不要提示。
  *
- * 这里只管「查到什么、该不该提示」。下载和安装由客户端自己做：
- * 桌面端交给外壳（Electron 主进程），安卓交给系统浏览器。
+ * 这里只管「查到什么、该不该提示」。下载和安装由客户端自己做：桌面端交给外壳
+ * （Electron 主进程）。
  *
  * 版本号在打包时由 esbuild 注入；开发态用 XF_APP_VERSION 顶上。
  * 仓库是公开的，匿名请求 GitHub 的 API 就够 —— 客户端和安装包里都不带任何令牌。
@@ -40,8 +40,6 @@ function repo(): string {
 function apiBase(): string {
   return ((process.env.XF_UPDATE_API ?? '').trim() || 'https://api.github.com').replace(/\/+$/, '');
 }
-
-export type UpdatePlatform = 'win' | 'android';
 
 export interface ReleaseAsset {
   id: number;
@@ -88,27 +86,26 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /**
- * 这一条 release 里哪个资源是给这个平台用的。
+ * 这一条 release 里哪个资源是给桌面端用的。
  *
- * 兼容包和安装包不能混：安卓拿 Setup.exe 装不上，桌面拿 APK 也跑不起来。
  * 文件名沿用打包脚本的命名（见 electron-builder.yml 的 artifactName）。
  */
-export function pickAsset(assets: ReleaseAsset[], platform: UpdatePlatform): ReleaseAsset | null {
-  const pattern = platform === 'android' ? /\.apk$/i : /-Setup\.exe$/i;
+export function pickAsset(assets: ReleaseAsset[]): ReleaseAsset | null {
+  const pattern = /-Setup\.exe$/i;
   return assets.find((asset) => pattern.test(asset.name)) ?? null;
 }
 
 /**
  * 当前版本之后、能装的最新一版。
  *
- * 草稿和预发布直接跳过；没有对应平台安装包的也跳过 —— 提示了却下不了，等于没提示。
+ * 草稿和预发布直接跳过；没有安装包的也跳过 —— 提示了却下不了，等于没提示。
  */
-export function latestFor(releases: Release[], current: string, platform: UpdatePlatform): Release | null {
+export function latestFor(releases: Release[], current: string): Release | null {
   let best: Release | null = null;
   for (const release of releases) {
     if (release.draft || release.prerelease) continue;
     if (compareVersions(release.version, current) <= 0) continue;
-    if (!pickAsset(release.assets, platform)) continue;
+    if (!pickAsset(release.assets)) continue;
     if (!best || compareVersions(release.version, best.version) > 0) best = release;
   }
   return best;
@@ -241,8 +238,8 @@ export interface UpdateCheck {
   error?: string;
 }
 
-function toRelease(release: Release, platform: UpdatePlatform): UpdateRelease | null {
-  const asset = pickAsset(release.assets, platform);
+function toRelease(release: Release): UpdateRelease | null {
+  const asset = pickAsset(release.assets);
   if (!asset) return null;
   return {
     version: release.version,
@@ -259,7 +256,6 @@ function toRelease(release: Release, platform: UpdatePlatform): UpdateRelease | 
  */
 export async function checkUpdate(input: {
   current: string;
-  platform: UpdatePlatform;
   releases?: Release[];
 }): Promise<UpdateCheck> {
   const current = input.current.trim();
@@ -273,10 +269,10 @@ export async function checkUpdate(input: {
   }
 
   const currentRelease = releases.find((release) => compareVersions(release.version, current) === 0) ?? null;
-  const latest = latestFor(releases, current, input.platform);
+  const latest = latestFor(releases, current);
   return {
     ...base,
-    latest: latest ? toRelease(latest, input.platform) : null,
+    latest: latest ? toRelease(latest) : null,
     self: currentRelease ? { version: currentRelease.version, notes: currentRelease.notes } : null,
   };
 }
@@ -290,14 +286,13 @@ export async function checkUpdate(input: {
  */
 export async function openAsset(input: {
   version: string;
-  platform: UpdatePlatform;
   signal?: AbortSignal;
   releases?: Release[];
 }): Promise<{ asset: ReleaseAsset; upstream: Awaited<ReturnType<typeof netFetch>> } | null> {
   const releases = input.releases ?? (await cachedReleases());
   const release = releases.find((item) => compareVersions(item.version, input.version) === 0) ?? null;
   if (!release) return null;
-  const asset = pickAsset(release.assets, input.platform);
+  const asset = pickAsset(release.assets);
   if (!asset) return null;
 
   const upstream = await netFetch(

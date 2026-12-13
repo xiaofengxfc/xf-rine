@@ -97,9 +97,7 @@ const input: ChartPriceLineInput = {
 };
 
 const lines = buildChartPriceLines(input);
-const hasTitle = (title: string) => lines.some((line) => line.title === title);
-
-check('双向持仓分别标出多空成本和估算强平价',
+const hasTitle = (title: string) => lines.some((line) => line.title === title);check('双向持仓分别标出多空成本和估算强平价',
   hasTitle('多单均价')
   && hasTitle('空单均价')
   && hasTitle('预估多单强平 ≈ 85.5')
@@ -112,11 +110,6 @@ check('历史位不显示文字或轴价格，当前位显示概率文字',
   lines.some((line) => line.title.includes('支撑 98.0') && line.axisLabelVisible)
   && lines.some((line) => line.title.includes('阻力 102.0') && line.axisLabelVisible)
   && lines.some((line) => line.price === 96 && line.title === '' && line.axisLabelVisible === false));
-const compactLines = buildChartPriceLines(input, true);
-check('手机支撑阻力线只显示类别，当前价位仍显示在轴标签',
-  compactLines.some((line) => line.price === 98 && line.title === '支撑' && line.axisLabelVisible)
-  && compactLines.some((line) => line.price === 102 && line.title === '阻力' && line.axisLabelVisible)
-  && compactLines.some((line) => line.price === 96 && line.title === '' && line.axisLabelVisible === false));
 check('叠加线按绘制优先级排序',
   lines.every((line, index) => index === 0 || lines[index - 1]!.rank <= line.rank));
 

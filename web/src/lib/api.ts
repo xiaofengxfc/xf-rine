@@ -5,8 +5,6 @@
  * 这里只保留发请求、解响应、把错误翻成人话这三件事的全部运行时逻辑。
  */
 
-import { apiUrl, authHeaders } from './endpoint.ts';
-
 /**
  * 解锁令牌失效的通知。
  *
@@ -43,11 +41,10 @@ async function parse<T>(res: Response): Promise<T> {
 }
 
 export function jget<T>(url: string, init?: RequestInit): Promise<T> {
-  // 口令和地址都在这里补：调用方写的一律是 /api/xxx，手机端才会拼到电脑上
-  const headers: Record<string, string> = { Accept: 'application/json', ...authHeaders() };
+  const headers: Record<string, string> = { Accept: 'application/json' };
   // 兜一个超时：没有它，一个卡住的请求会让面板一直停在上一帧，看着像「数据不动了」
   const signal = init?.signal ?? AbortSignal.timeout(20_000);
-  return fetch(apiUrl(url), {
+  return fetch(url, {
     ...init,
     cache: 'no-store',
     signal,
@@ -64,13 +61,13 @@ export function jsend<T>(
   /** 用来中途取消（AI 分析点「停止」时用） */
   signal?: AbortSignal,
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json', ...authHeaders() };
+  const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers['x-arm-token'] = token;
   // 写接口的超时给得宽：服务端自己可能已经超时重试过两轮。这里只是别让按钮永远转下去；
   // 真超时的时候服务端那边会给一句「不确定有没有受理」，页面照它说的去核对
   const ctl = signal ?? AbortSignal.timeout(45_000);
-  return fetch(apiUrl(url), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl }).then(parse<T>);
+  return fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl }).then(parse<T>);
 }
 
 

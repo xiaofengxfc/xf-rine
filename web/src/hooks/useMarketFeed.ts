@@ -10,7 +10,6 @@ import {
 } from '../lib/api.ts';
 import { backfill } from '../lib/backfill.ts';
 import { intervalSeconds, isUsableBar, mergeNewer, mergeOlder, snapTime, upsertBar, usableBars } from '../lib/candles.ts';
-import { wsUrl } from '../lib/endpoint.ts';
 import { marketKeyOf } from '../lib/instrument.ts';
 
 export interface MarketSnap {
@@ -103,7 +102,7 @@ export function useMarketFeed({ contract, instrument, interval, setContract, onT
   /**
    * 这条连接最后一帧是什么时候。
    *
-   * 判活只能看数据，不能看 readyState：代理节点掉线、TUN 黑洞、手机切前后台之后，
+   * 判活只能看数据，不能看 readyState：代理节点掉线、TUN 黑洞、机器休眠之后，
    * TCP 常常还举着，状态是 OPEN，但一帧都不来 —— 页面就一直绿着、K 线一直不动。
    */
   const lastMsgAtRef = useRef(0);
@@ -345,7 +344,9 @@ export function useMarketFeed({ contract, instrument, interval, setContract, onT
 
     const connect = () => {
       if (disposed) return;
-      const socket = new WebSocket(wsUrl('/ws'));
+      const socket = new WebSocket(
+        (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws',
+      );
       wsRef.current = socket;
 
       socket.onopen = () => {
@@ -503,7 +504,7 @@ export function useMarketFeed({ contract, instrument, interval, setContract, onT
   /**
    * 回到前台先把连接验一遍。
    *
-   * 手机切到别的 App 再回来、电脑锁屏、显示器休眠，这几种情况下连接经常已经死了，
+   * 电脑锁屏、显示器休眠、切到别的窗口再回来，这几种情况下连接经常已经死了，
    * 而浏览器不会补发 close。这里不等看门狗：连不上就当场重连，再用 REST 把尾巴补上 ——
    * 切走这段时间的 K 线不该等下一轮兜底才出现。
    */

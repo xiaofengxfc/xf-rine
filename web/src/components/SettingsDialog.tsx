@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { jget, jsend, type AppConfig, type IpInfo } from '../lib/api.ts';
 import { detectBrowserIp } from '../lib/ip.ts';
-import { isNative, apiBase, clearTarget } from '../lib/endpoint.ts';
 import { setTheme, useTheme } from '../lib/theme.ts';
 import { CANDLE_STYLES, setCandleStyle, useCandleStyle, type CandleStyle } from '../lib/chartStyle.ts';
 
@@ -164,7 +163,7 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
   const [bkPass, setBkPass] = useState('');
   const [bkPass2, setBkPass2] = useState('');
   const [bkBusy, setBkBusy] = useState(false);
-  /** 刚导出的密文，方便手机上没有下载目录时直接复制 */
+  /** 刚导出的密文，方便没有下载目录时直接复制 */
   const [bkCipher, setBkCipher] = useState('');
   const [bkImportPass, setBkImportPass] = useState('');
   const [bkImportText, setBkImportText] = useState('');
@@ -179,7 +178,7 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
   /** 服务端直连出去的地址，和上面那个常常不是一个 */
   const [serverIp, setServerIp] = useState<IpInfo | null>(null);
   const [ipBusy, setIpBusy] = useState(false);
-  /** 窄屏顶栏藏了主题开关，这一页是手机上唯一的入口，所以深色浅色都放全 */
+  /** 顶栏那个开关太远，这一页也放一套深色浅色 */
   const theme = useTheme();
   const candleStyle = useCandleStyle();
 
@@ -193,9 +192,6 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
   const fbTo = config?.feedback?.to ?? '';
 
   const currentEnv = config?.env ?? 'testnet';
-  /** 手机要填的那两行。口令只有在本机打开页面时才带回来 */
-  const native = isNative();
-  const lanUrl = config?.remote?.urls[0] ?? '';
 
   /** 只保存这个环境自己那一格的密钥，绝不碰 GATE_ENV */
   async function saveEnv(env: 'testnet' | 'live') {
@@ -254,9 +250,8 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
     const seq = ++ipSeq.current;
     setIpBusy(true);
     try {
-      // 手机端只问服务端，返回的是当前运行这份后端的设备出口地址。
       const [browser, server] = await Promise.all([
-        isNative() ? Promise.resolve(null) : detectBrowserIp(),
+        detectBrowserIp(),
         jget<IpInfo>('/api/ip' + (fresh ? '?fresh=1' : ''), { cache: 'no-store' }).catch(() => null),
       ]);
       if (seq !== ipSeq.current) return (browser ?? server ?? { ok: false, ip: '', at: Date.now(), error: '没查到' }) as IpInfo;
@@ -281,7 +276,7 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
       if (navigator.clipboard?.writeText && window.isSecureContext) {
         await navigator.clipboard.writeText(text);
       } else {
-        // 走局域网地址打开时不是安全上下文，clipboard 用不了，退回老办法
+        // 非安全上下文或浏览器拦下时 clipboard 用不了，退回老办法
         const ta = document.createElement('textarea');
         ta.value = text;
         ta.style.position = 'fixed';
@@ -304,7 +299,7 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
   }
 
   async function copyIp() {
-    const src = native ? serverIp : ip;
+    const src = ip;
     if (!src?.ok || !src.ip) return;
     await copyText(src.ip, 'IP 已复制');
   }
@@ -442,8 +437,8 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
   /**
    * 导出备份。
    *
-   * 页面这一侧只负责把 localStorage 收齐交给服务端：加密在服务端做 —— 手机用局域网 IP
-   * 打开页面时不是安全上下文，浏览器根本没有 crypto.subtle，放在页面里手机上就用不了。
+   * 页面这一侧只负责把 localStorage 收齐交给服务端：加密在服务端做 ——
+   * 页面在非安全上下文里拿不到 crypto.subtle，放在页面里就可能用不了。
    */
   async function exportBackup() {
     if (bkPass.length < 8) { onToast('err', '密码太短', '至少 8 位。这个文件里放着 API 密钥'); return; }
@@ -554,35 +549,33 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
                 className="input"
                 readOnly
                 spellCheck={false}
-                value={(native ? serverIp : ip)?.ok ? (native ? serverIp : ip)?.ip ?? '' : ''}
+                value={ip?.ok ? ip.ip ?? '' : ''}
                 placeholder={ipBusy ? '检测中…' : '没检测到'}
                 onFocus={(e) => e.currentTarget.select()}
               />
-              <button className="btn ghost ip-copy" onClick={copyIp} disabled={!(native ? serverIp : ip)?.ok}>复制</button>
+              <button className="btn ghost ip-copy" onClick={copyIp} disabled={!(ip)?.ok}>复制</button>
             </div>
             <div className="hint mono ip-meta">
               <span className="ip-geo">
-                {(native ? serverIp : ip)?.ok
+                {(ip)?.ok
                   ? [
-                      (native ? serverIp : ip)?.country,
-                      (native ? serverIp : ip)?.region,
-                      (native ? serverIp : ip)?.city,
+                      ip?.country,
+                      ip?.region,
+                      ip?.city,
                       // 运营商名字前面的 AS 号（AS9808 …）对填白名单没用，去掉
-                      (native ? serverIp : ip)?.isp?.replace(/^AS\d+\s+/i, '') ?? '',
+                      ip?.isp?.replace(/^AS\d+\s+/i, '') ?? '',
                     ].filter(Boolean).join(' · ')
-                  : ((native ? serverIp : ip)?.error ?? '')}
+                  : (ip?.error ?? '')}
               </span>
               {/* 检测时间：点了「重新检测」有没有真的重查，看这个 */}
-              {(native ? serverIp : ip)?.ok && (
+              {ip?.ok && (
                 <span className="ip-time">
-                  检测于 {new Date((native ? serverIp : ip)!.at).toLocaleTimeString('zh-CN', { hour12: false })}
+                  检测于 {new Date(ip.at).toLocaleTimeString('zh-CN', { hour12: false })}
                 </span>
               )}
             </div>
             <div className="hint">
-              {native
-                ? '服务端就在这台手机上，所以这也是手机的网络出口地址 —— 白名单填它。换 Wi-Fi 或用流量时这个地址会变。'
-                : '浏览器当前的地址，走代理或 VPN 时就是代理那边的。'}
+              浏览器当前的地址，走代理或 VPN 时就是代理那边的。
               {serverIp?.proxy?.on && (
                 <>
                   {' '}服务端查 IP 也走系统代理（<code>{serverIp.proxy.url}</code>）。
@@ -675,13 +668,6 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
             <>到 Gate「API 管理」建密钥时勾选 <b>合约交易 · 读写</b> 就够，<b>不要开提现权限</b>。</>
           )}
         </div>
-
-        {native && (
-          <div className="hint" style={{ marginBottom: 12 }}>
-            手机上整套程序都在本地跑，密钥也存在这台手机上（<code>{config?.envPath ?? 'App 私有目录'}</code>），
-            和电脑那份互不相干。交易所如果开了 IP 白名单，要填的是<b>这台手机</b>的出口地址 —— 见实盘页那一格。
-          </div>
-        )}
 
         <div className="row2">
           {isCurrent ? (
@@ -836,80 +822,17 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
               </button>
 
               <div className="field" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-                <label>{native ? '数据目录' : '手机访问'}</label>
-                {native ? (
-                  <div className="hint">
-                    密钥和设置存在 <code>{config?.envPath ?? 'App 私有目录'}</code>。
-                    这是 App 自己的目录，卸载 App 才会跟着没；电脑上那一份是另一套，两个互不覆盖。
-                  </div>
-                ) : config?.remote?.enabled ? (
-                  <>
-                    <div className="ip-row">
-                      <input
-                        className="input mono"
-                        readOnly
-                        spellCheck={false}
-                        value={lanUrl}
-                        placeholder="没找到局域网地址（电脑没连 Wi-Fi？）"
-                        onFocus={(e) => e.currentTarget.select()}
-                      />
-                      <button className="btn ghost ip-copy" onClick={() => void copyText(lanUrl, '地址已复制')} disabled={!lanUrl}>
-                        复制
-                      </button>
-                    </div>
-                    <div className="ip-row" style={{ marginTop: 8 }}>
-                      <input
-                        className="input mono"
-                        readOnly
-                        spellCheck={false}
-                        value={config.remote.token ?? ''}
-                        placeholder="没设口令"
-                        onFocus={(e) => e.currentTarget.select()}
-                      />
-                      <button
-                        className="btn ghost ip-copy"
-                        onClick={() => void copyText(config.remote?.token ?? '', '口令已复制')}
-                        disabled={!config.remote.token}
-                      >
-                        复制
-                      </button>
-                    </div>
-                    <div className="hint" style={{ marginTop: 6 }}>
-                      手机选择连接电脑端时填上面两行，两台设备须在同一 Wi-Fi。口令是这一台服务端的钥匙，
-                      谁拿到谁就能下单，别随手发出去。
-                      第一次启动时 Windows 会弹防火墙，要选「允许专用网络访问」，否则手机连不进来。
-                    </div>
-                  </>
-                ) : (
-                  <div className="hint">
-                    服务端现在只听本机（<code>HOST=127.0.0.1</code>），手机连不进来。
-                    桌面安装版第一次启动会自动打开这一项；
-                    手动跑源码的话，在 <code>{config?.envPath ?? 'server/.env'}</code> 里加两行
-                    {' '}<code>HOST=0.0.0.0</code> 和 <code>REMOTE_TOKEN=一串自己定的口令</code>，
-                    重启服务后回来这里就有地址了。
-                  </div>
-                )}
-              </div>
-
-              {native && (
-                <div className="field">
-                  <label>当前连的服务端</label>
-                  <div className="hint mono">{apiBase() || '（同源）'}</div>
-                  <button
-                    className="btn ghost"
-                    style={{ width: '100%', marginTop: 6 }}
-                    onClick={() => { clearTarget(); location.reload(); }}
-                  >
-                    换一台电脑
-                  </button>
+                <label>数据目录</label>
+                <div className="hint">
+                  密钥和设置存在 <code>{config?.envPath ?? 'server/.env'}</code>，只留在这台电脑上。
                 </div>
-              )}
+              </div>
             </>
           )}
           {tab === 'theme' && (
             <>
               <div className="hint" style={{ marginBottom: 10 }}>
-                主题记在这台设备上：电脑和手机各选各的，不会互相覆盖。
+                主题记在这台电脑上，不会影响别处。
               </div>
 
               <div className="seg" style={{ width: '100%' }}>
@@ -978,7 +901,7 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
                     className="btn"
                     onClick={() => {
                       void navigator.clipboard?.writeText(bkCipher);
-                      onToast('ok', '已复制备份文本', '手机上没有下载目录时，把它存到别处再导入');
+                      onToast('ok', '已复制备份文本', '没有下载目录时，把它存到别处再导入');
                     }}
                   >
                     复制备份文本

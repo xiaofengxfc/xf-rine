@@ -10,17 +10,16 @@ export function isLoopbackAddress(address: string): boolean {
   return isIP(ipv4) === 4 && ipv4.startsWith('127.');
 }
 
-/** Reflect trusted loopback origins and same-host IP literals used for direct LAN access. */
-export function allowedOrigin(origin: string, requestHost: string): string {
-  if (!origin || origin === 'null') return '';
+/**
+ * 请求是不是本机页面发来的。
+ *
+ * 只认回环地址上的源：桌面窗口、本机浏览器、开发时的 Vite 代理都在这里。
+ * 这个端口后面是下单、平仓、改密钥 —— 别的源发来的写请求一律不给过。
+ */
+export function isLocalOrigin(origin: string): boolean {
+  if (!origin || origin === 'null') return false;
   let url: URL;
-  try { url = new URL(origin); } catch { return ''; }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-
-  const hostname = url.hostname.toLowerCase();
-  const normalizedHost = hostname.replace(/^\[|\]$/g, '');
-  if (LOOPBACK_HOSTS.has(normalizedHost)) return origin;
-
-  const sameHost = url.host.toLowerCase() === requestHost.toLowerCase();
-  return sameHost && isIP(normalizedHost) !== 0 ? origin : '';
+  try { url = new URL(origin); } catch { return false; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  return LOOPBACK_HOSTS.has(url.hostname.toLowerCase().replace(/^\[|\]$/g, ''));
 }

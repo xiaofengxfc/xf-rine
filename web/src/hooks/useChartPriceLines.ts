@@ -47,7 +47,6 @@ interface Props extends Omit<ChartPriceLineInput, 'bars'> {
   candleStyle: CandleStyle;
   drawMode: 'candle' | 'line';
   storageKey: string;
-  narrow: boolean;
 }
 
 export interface ChartPriceLine {
@@ -87,7 +86,7 @@ function contentSignature({ positions, orders, priceOrders, zones, account, mark
   ].join('|');
 }
 
-export function buildChartPriceLines(data: ChartPriceLineInput, compactZoneLabels = false): ChartPriceLine[] {
+export function buildChartPriceLines(data: ChartPriceLineInput): ChartPriceLine[] {
   const { positions, orders, priceOrders, zones, bars, account, markPrice, stale, priceRound } = data;
   const colors = data.colors ?? FALLBACK_COLORS;
   const lastPrice = bars[bars.length - 1]?.close ?? 0;
@@ -185,7 +184,6 @@ export function buildChartPriceLines(data: ChartPriceLineInput, compactZoneLabel
       priceLabel: fmtPrice(zone.center, priceRound),
       pTouch: zone.p_touch,
       pHold: zone.p_hold,
-      compactLabel: compactZoneLabels,
       primary,
       colors,
     });
@@ -218,7 +216,6 @@ export function useChartPriceLines(props: Props): void {
     candleStyle,
     drawMode,
     storageKey,
-    narrow,
   } = props;
   const data: ChartPriceLineInput = {
     colors,
@@ -249,7 +246,7 @@ export function useChartPriceLines(props: Props): void {
     }
     refs.lines.current = [];
 
-    for (const item of buildChartPriceLines(data, narrow)) {
+    for (const item of buildChartPriceLines(data)) {
       if (!Number.isFinite(item.price)) continue;
       try {
         refs.lines.current.push(owner.createPriceLine({
@@ -265,7 +262,7 @@ export function useChartPriceLines(props: Props): void {
       }
     }
     // The signature avoids redrawing unchanged price lines on each REST refresh.
-    // storageKey and narrow also rebuild axis labels for a new market or viewport width.
+    // storageKey also rebuilds axis labels for a new market.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [levelSignature, priceRound, candleStyle, drawMode, storageKey, narrow, colors]);
+  }, [levelSignature, priceRound, candleStyle, drawMode, storageKey, colors]);
 }

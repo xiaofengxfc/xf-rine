@@ -220,7 +220,7 @@ export default function ResearchDesk({
             <input
               className="input sm"
               value={dirInput}
-              // 手机上换不了目录（那个接口只认本机）：框锁住，别让人对着一个点了没反应的输入框打字
+              // 换不了目录（那个接口只认本机）：框锁住，别让人对着一个点了没反应的输入框打字
               disabled={!canPick}
               onChange={(e) => setDirInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') void pickDir(dirInput); }}

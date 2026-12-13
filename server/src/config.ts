@@ -2,7 +2,6 @@ import dotenv from 'dotenv';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { networkInterfaces } from 'node:os';
 
 declare const __dirname: string;
 
@@ -73,10 +72,6 @@ export interface Config {
   passphrase: string;
   liveTrading: boolean;
   port: number;
-  /** 监听地址。默认只听本机；要拿手机连就设成 0.0.0.0 */
-  host: string;
-  /** 手机访问的口令。绑在 0.0.0.0 上时必须设，否则整栋楼都能下单 */
-  remoteToken: string;
   ai: AiConfig;
 }
 
@@ -158,8 +153,6 @@ function readConfig(): Config {
     passphrase: readPassphrase(env),
     liveTrading: (process.env.LIVE_TRADING ?? 'false').trim().toLowerCase() === 'true',
     port: num(process.env.PORT, 8787),
-    host: (process.env.HOST ?? '').trim() || '127.0.0.1',
-    remoteToken: (process.env.REMOTE_TOKEN ?? '').trim(),
     ai: {
       baseUrl: (process.env.AI_BASE_URL ?? AI_DEFAULT_BASE).trim(),
       apiKey: (process.env.AI_API_KEY ?? '').trim(),
@@ -271,42 +264,6 @@ export function aiKeyHint(): { configured: boolean; hint: string } {
   const k = config.ai.apiKey;
   if (!k) return { configured: false, hint: '' };
   return { configured: true, hint: k.length <= 8 ? '••••' : `${'•'.repeat(4)}${k.slice(-4)}` };
-}
-
-/** 只听本机的时候，这套服务端就只服务这一台电脑 */
-export function isLoopbackHost(host: string): boolean {
-  const h = host.trim().toLowerCase();
-  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
-}
-
-/** 绑在 0.0.0.0 上才算「给手机开了门」 */
-export function lanEnabled(): boolean {
-  return !isLoopbackHost(config.host);
-}
-
-/** 这台机器在局域网里的地址，手机端要填的就是它 */
-export function lanUrls(port: number = config.port): string[] {
-  const out: string[] = [];
-  for (const list of Object.values(networkInterfaces())) {
-    for (const n of list ?? []) {
-      if (n.family === 'IPv4' && !n.internal) out.push('http://' + n.address + ':' + port);
-    }
-  }
-  return out;
-}
-
-/**
- * 手机访问要填的东西。
- * 口令只在本机显示 —— 页面既然是从本机打开的，说明已经拿到这台机器了；
- * 从别处连过来的请求一律看不到口令。
- */
-export function remoteAccess(): { enabled: boolean; host: string; urls: string[]; token: string | null } {
-  return {
-    enabled: lanEnabled(),
-    host: config.host,
-    urls: lanUrls(),
-    token: config.remoteToken || null,
-  };
 }
 
 /**

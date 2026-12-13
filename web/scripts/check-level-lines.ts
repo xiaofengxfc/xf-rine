@@ -30,9 +30,6 @@ for (const type of ['support', 'resistance'] as const) {
 
   const secondary = chartZoneLineStyle({ ...base, history: false, primary: false });
   check(label + ' 非最近的那条不写字', secondary.title === '' && !secondary.axisLabelVisible);
-
-  const compact = chartZoneLineStyle({ ...base, history: false, compactLabel: true });
-  check(label + ' 紧凑标签只写方向', compact.title === label && compact.axisLabelVisible);
 }
 
 const candidates = [

@@ -3,7 +3,7 @@ import { bodyOf } from './http/params.js';
 import { capabilitiesFor } from '@xfrine/instrument';
 import {
   config, keyHint, keyHintFor, writeEnv, restBaseUrl, envLabel, keySlot, aiKeyHint, aiEndpoint,
-  remoteAccess, ENV_PATH, exchangeLabel, exchangeIntervals, type GateEnv,
+  ENV_PATH, exchangeLabel, exchangeIntervals, type GateEnv,
 } from './config.js';
 import { GateError } from './exchange/errors.js';
 import { exchange, resetExchangeCache } from './exchange/index.js';
@@ -32,8 +32,6 @@ export function mountSystemRoutes(router: Router, deps: SystemRouteDeps): void {
   router.get('/config', (req, res) => {
     // 当前市场的能力表跟着全局配置下发：页面不用为每个合约各问一次
     const capabilities = capabilitiesFor('perp');
-    // 手机端要填的地址和口令。口令只回本机 —— 本机都打不开页面的话，也没有理由知道它。
-    const remote = remoteAccess();
     const local = isLoopbackAddress(req.socket.remoteAddress ?? '');
     res.json({
       /**
@@ -58,7 +56,6 @@ export function mountSystemRoutes(router: Router, deps: SystemRouteDeps): void {
       liveTrading: config.liveTrading,
       // 密钥文件到底存在哪。桌面端不在 server/.env，页面上要能说对地方
       envPath: ENV_PATH,
-      remote: { enabled: remote.enabled, urls: remote.urls, token: local ? remote.token : null },
       ai: {
         configured: aiKeyHint().configured,
         baseUrl: config.ai.baseUrl,
@@ -185,8 +182,8 @@ export function mountSystemRoutes(router: Router, deps: SystemRouteDeps): void {
    * 导出一份加密备份。
    *
    * 一个文件里同时装服务端和页面的状态：只带一半的话，「换台电脑接着用」就只能接一半。
-   * 密码在服务端做 KDF，密文才算出来 —— 手机用局域网 IP 打开页面时不是安全上下文，
-   * 浏览器不给 crypto.subtle，加密放在页面里就等于手机上用不了。
+   * 密码在服务端做 KDF，密文才算出来 —— 页面在非安全上下文里拿不到 crypto.subtle，
+   * 加密放在页面里就可能用不了。
    *
    * 文件里有两家的 API 密钥，所以：密码至少 8 位、AES-256-GCM（自带完整性校验，
    * 文件被改过会在解密时直接失败），并且只允许本机导出。

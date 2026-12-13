@@ -42,8 +42,7 @@
     "check:prompt-baseline": "pnpm -F server exec tsx scripts/check-prompt-baseline.ts",
     "research": "pnpm -F server exec tsx scripts/research.ts",
     "pack:sidecar": "node sidecar/tools/build-exe.mjs",
-    "pack:win": "pnpm -F web build && node sidecar/tools/build-exe.mjs && pnpm --filter ./desktop dist",
-    "pack:android": "pnpm -F web build && pnpm --filter ./mobile apk"
+    "pack:win": "pnpm -F web build && node sidecar/tools/build-exe.mjs && pnpm --filter ./desktop dist"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

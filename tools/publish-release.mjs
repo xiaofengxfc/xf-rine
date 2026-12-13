@@ -41,7 +41,7 @@ const api = 'https://api.github.com/repos/' + repo;
 async function main() {
   const notes = readFileSync(notesFile, 'utf8');
   /**
-   * 同一个 tag 的 release 可能已经建过（先发了 Windows 包，再补 Android）。
+   * 同一个 tag 的 release 可能已经建过（先发了补丁包，再补传说明里提到的附件）。
    * 那就复用，只补传缺的文件 —— 再 POST 一次 /releases 会被 GitHub 拒（422），
    * 而且真建出两个同名 release 反而更糟。
    */

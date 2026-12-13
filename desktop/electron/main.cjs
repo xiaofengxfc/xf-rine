@@ -3,13 +3,12 @@
  * 桌面端外壳。
  *
  * 页面不是拷进来的静态文件，是服务端现成的 —— 主进程先把这个服务端拉起来，再打开窗口。
- * 这样代码只有一份：浏览器、手机 App、桌面窗口跑的是同一个前端、同一套接口。
+ * 这样代码只有一份：浏览器和桌面窗口跑的是同一个前端、同一套接口。
  *
  * 装完之后的常见坑都在这个文件里处理掉了：
  *   - 端口被别的程序占着（换一个空的，记住它）
  *   - 安装目录是只读的（密钥文件写进用户目录）
  *   - 服务端进程莫名退出（自动重启，起不来就说清楚）
- *   - 用户目录里第一次没有配置（自动生成手机访问的口令）
  */
 const { app, BrowserWindow, Menu, dialog, shell, ipcMain, net } = require('electron');
 const path = require('node:path');
@@ -17,7 +16,7 @@ const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const { randomBytes, createHash } = require('node:crypto');
 const { safeInstallerName } = require('./update-file.cjs');
-const { envHas, readEnvNumber, setEnvLine, withNetworkDefaults } = require('./environment.cjs');
+const { readEnvNumber, setEnvLine } = require('./environment.cjs');
 const { pickPort } = require('./port-selection.cjs');
 
 /**
@@ -30,7 +29,6 @@ const SMOKE = process.env.XFRINE_SMOKE === '1' || process.argv.includes('--smoke
 
 let serverProc = null;
 let serverPort = 0;
-let serverHost = '0.0.0.0';
 let win = null;
 let restarts = 0;
 let quitting = false;
@@ -154,7 +152,7 @@ async function downloadInstaller(input, onProgress) {
 
   const target = path.join(dir, name);
   const part = target + '.part';
-  const url = 'http://127.0.0.1:' + serverPort + '/api/update/download?platform=win&version=' + encodeURIComponent(version);
+  const url = 'http://127.0.0.1:' + serverPort + '/api/update/download?version=' + encodeURIComponent(version);
   const res = await net.fetch(url);
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
@@ -265,28 +263,6 @@ function writeEnvLine(name, value) {
   }
 }
 
-/**
- * 第一次运行时补齐手机访问需要的两项。
- *
- * HOST=0.0.0.0 才收得到手机上发来的请求；
- * REMOTE_TOKEN 是那道门锁 —— 不设的话服务端会拒绝启动，因为绑在局域网上又没有口令，
- * 等于把下单接口交给同一个 Wi-Fi 里的所有人。
- * 已经有值的一律不覆盖：用户自己改过的设置不能被升级冲掉。
- */
-function ensureEnv() {
-  const current = readEnvText();
-  const token = envHas(current, 'REMOTE_TOKEN') ? '' : randomBytes(9).toString('base64url');
-  const settings = withNetworkDefaults(current, token);
-  if (settings.text !== current) {
-    try {
-      fs.writeFileSync(envFile(), settings.text, 'utf8');
-      log('[main] 已生成配置文件：' + envFile());
-    } catch (e) {
-      log('[main] 写配置文件失败：' + e.message);
-    }
-  }
-  serverHost = settings.host;
-}
 // ---------- 服务端进程 ----------
 
 function spawnServer() {
@@ -366,9 +342,9 @@ async function startServer() {
   const preferred = readEnvNumber(readEnvText(), 'PORT');
   const skip = new Set();
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    serverPort = await pickPort(attempt === 0 ? preferred : 0, skip, serverHost);
+    serverPort = await pickPort(attempt === 0 ? preferred : 0, skip, '127.0.0.1');
     if (attempt === 0 && serverPort !== preferred) {
-      // 记住这次挑到的端口，下次接着用；手机端填的地址才不会每天都变
+      // 记住这次挑到的端口，下次接着用，免得每次启动都换一个
       writeEnvLine('PORT', String(serverPort));
     }
     log('[main] 端口 ' + serverPort + '（配置里是 ' + (preferred || '未设置') + '）');
@@ -466,7 +442,7 @@ function createWindow(opts) {
     }
   });
 
-  // F12 打开开发者工具：手机上看着不对的排版，这里缩窗口就能对着调
+  // F12 打开开发者工具：调样式时缩窗口就能对着看
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
   });
@@ -535,7 +511,6 @@ async function main() {
   if (process.platform === 'win32') app.setAppUserModelId('com.xfrine.terminal');
 
   trimLog();
-  ensureEnv();
 
   const ok = await startServer();
 

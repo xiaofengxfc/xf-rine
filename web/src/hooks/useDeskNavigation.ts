@@ -45,9 +45,8 @@ export function useDeskNavigation({ settingsOpen, closeSettings }: Options) {
     /**
      * 换一页就回到顶部。
      *
-     * 手机上 body 是整页滚动容器，切页时浏览器会沿用上一页的滚动位置：
-     * 打开研究台先看到的是「半截顶栏 + 一大片空白」，页签贴在屏幕上方三分之一处。
-     * 这一条和 main.tsx 里的 scrollRestoration 一起，保证换页从第一屏开始。
+     * 研究台和 AI 台各自是一个滚动容器，切页时别沿用上一页的滚动位置：
+     * 打开研究台先看到的是「半截顶栏 + 一大片空白」。
      */
     window.scrollTo({ top: 0, behavior: 'auto' });
     document.querySelectorAll<HTMLElement>('.research-main, .ai-main').forEach((el) => { el.scrollTop = 0; });

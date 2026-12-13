@@ -375,13 +375,11 @@ export interface AppConfig {
   ai: AiSettings;
   /** 密钥文件的实际路径。装在桌面上时不在 server/.env，设置页要说对地方 */
   envPath?: string;
-  /** 远程连接电脑端所需的地址和口令，仅在该服务端本机显示 */
-  remote?: { enabled: boolean; urls: string[]; token: string | null };
   /**
    * 这个请求是不是从这台电脑上发出来的（服务端按回环地址判定）。
    *
    * 「选本地数据目录」读的是硬盘，只有本机才能用。前端不能靠 window.location.hostname 猜：
-   * 桌面壳和局域网地址下那个值和请求来源对不上。
+   * 桌面壳下那个值和请求来源对不上。
    */
   local?: boolean;
   /** 反馈寄到哪。信箱内嵌在服务端，页面只显示、不给改 */

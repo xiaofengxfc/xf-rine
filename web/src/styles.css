@@ -46,18 +46,6 @@
   --radius-sm: 5px;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
-  /**
-   * 全面屏让位：顶部状态栏 / 刘海、两侧挖孔、底部手势条。
-   *
-   * 壳（Capacitor 8）在页面铺开之后把系统栏的尺寸写成 --safe-area-inset-*，
-   * 单位是 CSS 像素；浏览器和电脑端没有这几个变量，退回 env()，再没有就是 0。
-   * 页面里一律用下面这四个 --inset-*，别直接写 env()：
-   * 换壳、换设备的时候只有这一处要改。
-   */
-  --inset-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
-  --inset-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
-  --inset-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
-  --inset-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
   color-scheme: dark;
 }
 
@@ -183,10 +171,8 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .app {
   display: grid;
   grid-template-columns: 218px minmax(0, 1fr) 336px;
-  /* 顶栏那一行要连状态栏一起装下：顶栏自己顶着状态栏画（见 .topbar 的 padding-top） */
-  grid-template-rows: calc(46px + var(--inset-top)) minmax(0, 1fr);
-  /* 底部让出手势条：这里少算一截，露出来的是 body 的底色，看着才不是被裁掉 */
-  height: calc(100% - var(--inset-bottom));
+  grid-template-rows: 46px minmax(0, 1fr);
+  height: 100%;
   gap: 1px;
   background: var(--line-soft);
 }
@@ -201,7 +187,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: var(--inset-top) calc(14px + var(--inset-right)) 0 calc(14px + var(--inset-left));
+  padding: 0 14px;
   background: var(--bg-1);
   min-width: 0;
 }
@@ -416,7 +402,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .tool-btn:hover { background: var(--bg-3); color: var(--text-0); }
 .tool-btn.on { background: var(--accent-dim); color: var(--accent); border-color: rgba(76,141,255,0.3); }
 
-/* 本地数据条：一眼看出「现在这张图的数据是谁」。选目录只在电脑上给，手机端只显示状态 */
+/* 本地数据条：一眼看出「现在这张图的数据是谁」。选目录只在本机给，别处只显示状态 */
 .local-bar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 5px 10px; border-bottom: 1px solid var(--line-soft);
@@ -488,37 +474,14 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .pm-foot { padding: 5px 8px 2px; font-size: 10px; color: var(--text-2); }
 
 /**
- * 手机上取价菜单是底部那一张卡片，不是贴在手指边的小浮层。
- *
- * 原来的位置按鼠标坐标算，手机上要么压住刚点的那一根，要么一半在屏幕外。
- * 底部贴着手指够得着的地方，行高按手指尺寸放大。
- */
-.price-menu.sheet {
-  left: 8px;
-  right: 8px;
-  bottom: calc(8px + var(--inset-bottom));
-  top: auto;
-  width: auto;
-  min-width: 0;
-  padding: 6px;
-  border-radius: 12px;
-  box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.4);
-}
-.price-menu.sheet .pm-head { padding: 7px 6px 8px; }
-.price-menu.sheet .pm-item { padding: 12px 10px; font-size: 13px; border-radius: 7px; }
-.price-menu.sheet .pm-hint { font-size: 10.5px; }
-.price-menu.sheet .pm-foot { padding: 8px 8px 4px; font-size: 10.5px; }
-
-/**
  * 图上那一格读数（O/H/L/C + 成交量 + 形态）。
  *
- * 原来是一整颗「药丸」：一行字、999px 圆角、半透明底。桌面上放得下，手机上就散了 ——
- * 四个价格加成交量一行 300px 起步，剩下的字被挤到第二行，圆角又把两头切掉一块，
- * 底下的 K 线还从半透明里透出来。现在改成一块小卡片：
+ * 原来是一整颗「药丸」：一行字、999px 圆角、半透明底。四个价格加成交量一行 300px
+ * 起步，剩下的字被挤到第二行，圆角又把两头切掉一块，底下的 K 线还从半透明里透出来。
+ * 现在改成一块小卡片：
  *
  *   · 固定宽上限，右侧给价格轴让出 84px（轴上那排数字比这块读数更常用）；
- *   · 圆角给小值，多行也不会变成歪的胶囊；
- *   · 手机上 O/H/L/C 排成 2×2，一行两个价，读起来是竖着对齐的。
+ *   · 圆角给小值，多行也不会变成歪的胶囊。
  */
 .chart-badge {
   position: absolute; left: 8px; top: 8px; z-index: 5;
@@ -541,13 +504,6 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .chart-badge .down { color: var(--down); }
 /* 钉住的那一格：边框亮一点，表示「这一格先留着」 */
 .chart-badge.pinned { border-color: var(--line); background: var(--overlay-1); }
-/* 手机：O/H/L/C 分成 2×2 + 成交量和形态各占一整行 */
-.chart-badge.narrow { left: 6px; top: 6px; right: 80px; max-width: none; }
-.chart-badge.narrow .cb-ohlc {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: 10px; row-gap: 0;
-}
-.chart-badge.narrow .cb-vol { grid-column: 1 / -1; }
 .chart-badge .cb-pattern { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
 /**
  * 卡片上的小按钮。整张卡片是 pointer-events: none（它压在 K 线上，不能吃掉拖图手势），
@@ -560,7 +516,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   background: var(--bg-3);
   color: var(--text-1);
   font-size: 10.5px;
-  /* 手机上的主要落点：左右 11px、上下撑到 26px，手指点得中 */
+  /* 卡片上的小按钮是主要落点：上下撑到 26px，点得中 */
   min-height: 26px;
   padding: 3px 11px;
 }
@@ -602,7 +558,6 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .cp-dir { color: var(--text-1); }
 .cp-pnl { font-size: 12.5px; font-weight: 600; }
 .cp-mid { display: flex; gap: 12px; color: var(--text-2); }
-.cp-liq-mobile { display: none; font-size: 10px; line-height: 1.45; }
 .cp-prot { display: flex; gap: 12px; flex-wrap: wrap; }
 .cp-prot .none { color: var(--warn); }
 
@@ -622,7 +577,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
  * 图上那几句提示，排成左下角的一列。
  *
  * 以前「持仓停更」在右上、「成交稀疏」在左下、「历史到头」在它上面一格 —— 三个绝对位置，
- * 手机上一屏只放得下一条，停更那一条还正好盖住顶上的读数角标。改成同一列之后谁也不叠谁：
+ * 面板一窄就只能放得下一条，停更那一条还正好盖住顶上的读数角标。改成同一列之后谁也不叠谁：
  * 有几句就画几句，全都没有时整块不占地方。
  */
 .chart-hints {
@@ -657,7 +612,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 
 /**
  * 图上那几句提示都用 .chart-hint 排在 .chart-hints 里，旧的三个绝对定位已经删掉：
- * 它们在手机上会互相叠住，也会压到顶上的读数卡片。
+ * 它们在面板一窄时会互相叠住，也会压到顶上的读数卡片。
  */
 
 /* 关键价位带 */
@@ -731,11 +686,6 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .ps-item .ps-stat.flat { opacity: 0.72; }
 .ps-item:hover { border-color: var(--line); background: var(--bg-3); }
 .ps-item:active { background: var(--bg-4); }
-/* 手机上点一条要能点中：横向留白按手指加一点，纵向至少 30px */
-@media (max-width: 760px) {
-  .ps-item { min-height: 30px; padding: 5px 9px 6px; align-items: center; }
-}
-
 
 .lv {
   position: relative;
@@ -794,14 +744,14 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 /*
  * 张数的最低下单量提示。
  *
- * 悬停（桌面）和聚焦（手机点进输入框）都浮在输入框**上方**：手机键盘只占下半屏，
- * 写在上面的提示不会被挡住。放大镜式的固定小字会被输入法顶掉，这里不用那种做法。
+ * 悬停和聚焦都浮在输入框**上方**：写在上面的提示不会被挡住。
+ * 放大镜式的固定小字会被输入法顶掉，这里不用那种做法。
  */
 .size-wrap { position: relative; }
 
 /*
  * 常显的那一行「最低 N 张 = X 币」。
- * 浮层（.size-tip）只在悬停/聚焦时出现，手机上一松手就没了，所以这条要一直在。
+ * 浮层（.size-tip）只在悬停/聚焦时出现，一松手就没了，所以这条要一直在。
  */
 .size-min-line {
   margin-top: 5px;
@@ -1455,7 +1405,7 @@ body:has(.modal-bg) { overflow: hidden; }
 
 /**
  * 1180 以下：左栏收成抽屉。
- * 原来是把左栏直接 display:none —— 结果平板和手机上根本没有换合约的入口，
+ * 原来是把左栏直接 display:none —— 结果窄窗口里根本没有换合约的入口，
  * 只能刷新回上次存的那个币。现在点顶栏的「☰ 合约」滑出来，选完自动收。
  */
 @media (max-width: 1180px) {
@@ -1475,7 +1425,7 @@ body:has(.modal-bg) { overflow: hidden; }
     flex-wrap: wrap;
     gap: 10px;
     row-gap: 4px;
-    padding-top: calc(6px + var(--inset-top));
+    padding-top: 6px;
     padding-bottom: 6px;
   }
   /* 实时价格位数和解锁文案会变，给它们固定宽度，避免顶栏在临界宽度反复换行。 */
@@ -1516,10 +1466,6 @@ body:has(.modal-bg) { overflow: hidden; }
     /* 藏起来的时候一并从可访问树和 Tab 顺序里拿掉；收起的动画还得看得见，所以 visibility 也过渡 */
     visibility: hidden;
     transition: transform 0.18s ease, visibility 0.18s ease;
-    /* 抽屉是整屏高的浮层：上面避开状态栏，下面避开手势条，横屏时左右也可能是挖孔 */
-    padding-top: var(--inset-top);
-    padding-bottom: var(--inset-bottom);
-    padding-left: var(--inset-left);
     overscroll-behavior: contain;
   }
   .app.rail-open .rail { transform: none; visibility: visible; }
@@ -1549,259 +1495,6 @@ body:has(.modal-bg) { overflow: hidden; }
 @media (max-width: 1000px) {
   .topbar > .pill.wide-only { display: none; }
   .ws-dot { display: block; flex: none; }
-}
-
-/**
- * 760 以下：单列，整页纵向滚动。
- * 桌面的布局是「三栏铺满一屏、各自滚动」，屏幕一窄就挤成三条竖条，
- * 什么都看不清。手机上换成正常网页：顶栏贴在顶上，K 线固定高度，卡片一路往下排。
- */
-@media (max-width: 760px) {
-  html, body, #root { height: auto; }
-  body { overflow: auto; overflow-x: hidden; }
-
-  .app {
-    display: flex;
-    flex-direction: column;
-    height: auto;
-    min-height: 100dvh;
-  }
-
-  /* ---- 顶栏：只留换合约、币种价格、解锁、设置 ---- */
-  .topbar {
-    position: sticky;
-    top: 0;
-    z-index: 60;
-    height: auto;
-    min-height: 46px;
-    padding: calc(5px + var(--inset-top)) calc(8px + var(--inset-right)) 6px calc(8px + var(--inset-left));
-    /* 6px 的时候 390 宽刚好差几像素，齿轮被挤到第二行；5px 留出价格位数变长的余量 */
-    gap: 5px;
-    /* 390 宽排一行；更窄的机器上允许折行，但不许横向溢出 */
-    flex-wrap: wrap;
-    row-gap: 5px;
-  }
-  .brand { border-right: 0; padding-right: 0; gap: 5px; }
-  .brand b, .brand span { display: none; }
-  .brand .env-badge { font-size: 9px; padding: 1px 5px; }
-  .topbar .ticker-head { flex-basis: 230px; width: 230px; }
-  .ticker-head { gap: 0; }
-  .ticker-head .sym { max-width: 55px; }
-  .ticker-head .px { width: 96px; }
-  .ticker-head .chg { width: 65px; }
-  .ticker-head .sym { font-size: 14px; }
-  .ticker-head .px { font-size: 14.5px; }
-  .ticker-head .chg { font-size: 11px; }
-  .wide-only { display: none !important; }
-  .narrow-only { display: inline-block; }
-  .ws-dot { display: block; flex: none; }
-  .topbar .spacer { flex: 1 1 auto; }
-  .topbar .arm-btn { flex-basis: 80px; width: 80px; padding: 5px 6px; justify-content: center; font-size: 11px; }
-  /* 窄屏隐藏主题按钮以减少顶栏换行，主题仍可在「设置 → 外观」切换。 */
-  .topbar .theme-btn { display: none; }
-
-  /* ---- 图表：沿用桌面同一张图表，填满手机首屏剩余空间 ---- */
-  .center {
-    flex: none;
-    /* 顶栏高度由 ResizeObserver 读取，折行和系统栏变化时图表仍占满剩余视口。 */
-    height: calc(100vh - var(--mobile-topbar-height, 52px) - var(--inset-bottom));
-    height: calc(100dvh - var(--mobile-topbar-height, 52px) - var(--inset-bottom));
-    min-height: 360px;
-  }
-  .levels-strip { padding: 6px 10px 8px; }
-  /* 手机上图表矮，摘要再压一档，别把 K 线挡住 */
-  .chart-pos { top: 24px; gap: 4px; }
-  .cp-row { padding: 4px 7px 5px; font-size: 10px; }
-  .cp-pnl { font-size: 11px; }
-  .cp-mid { display: none; }
-  .cp-liq-mobile { display: block; }
-  /* 这句提示会被挤成一列竖排的字，把工具栏撑成 120 高。手机上看盘不需要它 */
-  .chart-tools > .dim { display: none; }
-
-  /* ---- 右栏卡片：跟着页面走，不再自己滚 ---- */
-  .side {
-    overflow: visible;
-    max-height: none;
-    padding-bottom: calc(16px + var(--inset-bottom));
-  }
-  .card-head { padding: 10px 12px 7px; }
-  .card-body { padding: 0 12px 13px; }
-
-  /* ---- 手指比鼠标粗：可点的东西都放大 ---- */
-  .btn { padding: 11px 0; font-size: 13px; }
-  .pos-acts .btn, .bracket-edit .acts .btn, .order-edit .acts .btn { padding: 9px 0; font-size: 12px; }
-  .chip { padding: 8px 0; font-size: 11.5px; }
-  .seg button { padding: 6px 10px; }
-  .tool-btn { padding: 6px 9px; }
-  .icon-btn { width: 32px; height: 32px; }
-  .x { width: 30px; height: 30px; font-size: 15px; }
-  .confirm .acts { gap: 8px; }
-
-  /* iOS 上输入框小于 16px，聚焦时会把整页放大 */
-  .input, .input.sm, .search { font-size: 16px; }
-  .input.sm { padding: 6px 8px; }
-  .field > label { font-size: 11px; }
-  .summary { font-size: 12px; }
-  .pnl-at { font-size: 11.5px; }
-  /* 夹在说明文字里的「填方案价」按钮，窄屏上独占一行，别把句子挤断 */
-  .edit-note .chip { display: block; width: 100%; margin: 0 0 6px; }
-
-  .toast-host {
-    left: 10px;
-    right: 10px;
-    bottom: calc(10px + var(--inset-bottom));
-    max-width: none;
-  }
-  .modal-bg { padding: calc(10px + var(--inset-top)) 10px calc(10px + var(--inset-bottom)); }
-  .modal {
-    width: 100%;
-    height: calc(100dvh - 20px - var(--inset-top) - var(--inset-bottom));
-  }
-  .ip-row .input { font-size: 12px; }
-}
-
-/**
- * 手机上的图表：读数卡片、提示列、和「摸得到」的按钮。
- *
- * 这一组都是 760 以下才生效的，桌面上那张图一个字都不改。
- */
-@media (max-width: 760px) {
-  /* 有读数时持仓摘要再往下让一档：手机上角标是 3 行，桌面的 62px 不够 */
-  .chart-wrap.has-readout .chart-pos { top: 96px; }
-
-  /* 读数卡片别把 K 线盖死：半透明改实一点，图和字才不糊在一起 */
-  .chart-badge.narrow { font-size: 10px; background: var(--bg-1); }
-  .chart-badge.narrow .cb-pattern { row-gap: 1px; }
-  .chart-badge.narrow .badge-pattern .badge-stat { display: block; }
-
-  /* 提示列压在成交量那条上：那里本来就没有价格可读 */
-  .chart-hints { left: 6px; right: 74px; bottom: 22px; }
-  .chart-hint { font-size: 10px; padding: 2px 7px; }
-
-  /* 工具条上的按钮都在横向滚动里：给手指留够高度，别 24px 一条 */
-  .chart-tools { gap: 8px; padding: 7px 10px; }
-  .chart-tools .seg button { min-height: 30px; padding: 6px 11px; }
-  .chart-tools .tool-btn { min-height: 30px; padding: 6px 10px; font-size: 12px; }
-  .chart-tools .icon-btn { width: 36px; height: 36px; font-size: 15px; }
-  .chart-tools .tool-divider { height: 22px; }
-
-  /* 研究台/AI 台在手机上不显示行情和交易控件：它们只是 visibility:hidden，
-     位置照样占着，顶栏于是空出一整行（下面那 40px 的白条）。这里直接不占位。 */
-  .app.research-mode .ticker-head,
-  .app.research-mode .arm-btn,
-  .app.research-mode .topbar > .pill.wide-only,
-  .app.research-mode .brand .wide-only,
-  .app.ai-mode .ticker-head,
-  .app.ai-mode .arm-btn,
-  .app.ai-mode .topbar > .pill.wide-only,
-  .app.ai-mode .brand .wide-only { display: none; }
-
-  /* 顶栏第二行：价格 + 连接点 + 解锁 + 齿轮。价格块窄一点，一串东西才排得进一行 */
-  .topbar .ticker-head { flex-basis: 196px; width: 196px; }
-  .ticker-head .px { width: 92px; }
-  .ticker-head .chg { width: 58px; }
-  .topbar .arm-btn { flex-basis: 74px; width: 74px; }
-  /* 「未配置密钥」这颗胶囊在手机上单独占一行：压小到能跟齿轮挤一排 */
-  .topbar .market-warning-pill { font-size: 9.5px; padding: 1px 6px; }
-
-  /* 设置窗口：底部的按钮别贴着手势条 */
-  .modal { height: calc(100dvh - 12px - var(--inset-top) - var(--inset-bottom)); }
-  .modal footer { padding-bottom: 4px; }
-
-  /* 策略页：离场那四个控件在 390 宽上放不进两列 */
-  .quant-inline { flex-wrap: wrap; }
-  .quant-inline .select { flex: 1 1 100%; min-width: 0; }
-  .quant-inline .input { flex: 1 1 100%; width: auto; min-width: 0; }
-  .quant-section .row2 { grid-template-columns: minmax(0, 1fr); }
-  .quant-field .input, .quant-field .select { min-width: 0; }
-
-  /* 策略库一行放不下三样：名字一行，后面的合约和结论折到第二行 */
-  .quant-picker-row { flex-wrap: wrap; row-gap: 2px; }
-  .quant-picker-row .dim { margin-left: 0; }
-  .quant-picker-row > span:last-child { margin-left: auto; }
-}
-
-/**
- * 手机端启动、失败和远程连接页面。
- * 这些状态按单栏卡片排版，不套交易台的网格。
- */
-.gate {
-  min-height: 100dvh;
-  display: flex;
-  /*
-   * 用 flex-start 而不是 center。
-   *
-   * 手机键盘弹起来时视口只剩一半高，居中排的话卡片上半截会被推到屏幕外，
-   * 「电脑地址」那个框正好被键盘盖住 —— 看着像点了没反应。
-   * 顶对齐 + 允许滚动，键盘出来也能滚到输入框。
-   */
-  align-items: flex-start;
-  justify-content: center;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: calc(24px + var(--inset-top)) calc(16px + var(--inset-right)) calc(24px + var(--inset-bottom))
-    calc(16px + var(--inset-left));
-  background: radial-gradient(120% 90% at 50% 0%, var(--bg-2) 0%, var(--bg-1) 55%, var(--bg-0) 100%);
-}
-.gate-card {
-  width: 100%;
-  max-width: 420px;
-  /* 顶对齐之后给自己留出上边距，别贴着状态栏 */
-  margin: auto 0;
-  padding: 22px 20px 20px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg-1);
-  box-shadow: var(--shadow-strong);
-}
-.gate-card h1 {
-  margin: 0 0 8px;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.gate-card .hint { margin: 0 0 16px; line-height: 1.65; }
-.gate-err {
-  margin: 0 0 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 95, 109, 0.35);
-  background: var(--down-dim);
-  color: var(--down-ink);
-  font-size: 12px;
-  line-height: 1.5;
-}
-/**
- * 启动那一屏的进度，和失败时 Node 报上来的那几行。
- *
- * 这行小字一直在换，说明程序还活着 —— 比一个不动的转圈强。
- */
-.gate-step {
-  margin: 6px 0 0;
-  font: 11.5px/1.55 var(--mono);
-  color: var(--text-2);
-  word-break: break-all;
-}
-/**
- * Node 那边的启动记录：原样贴出来，不换行折叠。
- *
- * 里面是最底层的原因（哪一行抛的、端口被谁占了），
- * 用户看不懂也没关系，截图发过来就能查。
- */
-.gate-log {
-  margin: 0 0 12px;
-  padding: 8px 10px;
-  max-height: 190px;
-  overflow: auto;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--bg-0);
-  color: var(--text-2);
-  font: 11px/1.5 var(--mono);
-  white-space: pre-wrap;
-  word-break: break-all;
-  -webkit-overflow-scrolling: touch;
-  user-select: text;
 }
 
 /* 仓没了还挂着的触发单：说清楚它现在没有主人 */
@@ -2037,7 +1730,7 @@ body:has(.modal-bg) { overflow: hidden; }
 .select.sm { padding: 4px 6px; font-size: 11.5px; }
 
 .search-inline { width: 190px; }
-@media (max-width: 760px) { .search-inline { width: 100%; } }
+
 
 /* 表格：两张研究表共用一套，数字列一律右对齐（「中心价」以前跟着「品种」左对齐了） */
 .table-scroll { overflow: auto; max-height: 560px; max-width: 100%; }
@@ -2342,14 +2035,7 @@ body:has(.modal-bg) { overflow: hidden; }
   .ai-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-@media (max-width: 760px) {
-  .ai-main { padding: 10px 10px 24px; }
-  .ai-desk { gap: 8px; }
-  .ai-top { padding: 10px 11px; }
-  .ai-top-actions { width: 100%; }
-  .ai-top-actions .btn { flex: 1 1 46%; }
-  .ai-rec { padding: 9px 10px 10px; }
-}
+
 
 
 @media (max-width: 1180px) {
@@ -2358,28 +2044,7 @@ body:has(.modal-bg) { overflow: hidden; }
   .stat-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
-@media (max-width: 760px) {
-  .research-main { padding: 10px 10px 24px; }
-  .research { gap: 8px; }
-  .view-switch button { font-size: 12px; padding: 4px 9px; }
-  .page-head h2 { font-size: 14px; }
-  /* 引擎那句话在窄屏上允许换行：单行 nowrap 会在 360 宽的机器上顶出去 */
-  .pill.engine { white-space: normal; line-height: 1.5; }
 
-  /* 控件两列排：标签和控件各自占满一格，按钮各占一半 */
-  .research .toolbar { padding: 8px 10px; gap: 7px 8px; }
-  .field-inline { flex: 1 1 46%; }
-  .field-inline.grow { flex-basis: 100%; }
-  .field-inline .select { flex: 1; min-width: 0; }
-  .toolbar-gap { display: none; }
-  .toolbar .btn { flex: 1 1 46%; }
-
-  .stat-cards { grid-template-columns: minmax(0, 1fr); }
-  .stat-card:last-child { grid-column: auto; }
-  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stat-detail { word-break: break-word; }
-  .chart-panel .chart-wrap { height: 340px; }
-}
 
 /* ===========================================================================
    回测研究台

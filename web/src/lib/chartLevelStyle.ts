@@ -22,7 +22,6 @@ export function chartZoneLineStyle(input: {
   priceLabel: string;
   pTouch: number | null;
   pHold: number | null;
-  compactLabel?: boolean;
   /**
    * 这一侧离现价最近的那条。
    *
@@ -40,7 +39,7 @@ export function chartZoneLineStyle(input: {
     color,
     width: 1,
     dashed: historical,
-    title: titled ? (input.compactLabel ? label : `${label} ${input.priceLabel}`) : '',
+    title: titled ? `${label} ${input.priceLabel}` : '',
     /**
      * 轴上的价格签也只给最近的那条。
      *

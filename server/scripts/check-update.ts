@@ -26,14 +26,13 @@ eq('1.3 比 1.2.9 新', compareVersions('1.3', '1.2.9') === 1);
 eq('后缀不当成版本高低（1.2.3-beta 和 1.2.3 同类）', compareVersions('1.2.3-beta.1', '1.2.3') === 0);
 eq('预发布后缀拆掉', JSON.stringify(parseVersion('v2.0.1-beta.2')) === JSON.stringify([2, 0, 1]));
 
-// ---- 挑平台资源 ----
+// ---- 挑安装包 ----
 const assets = [
-  { id: 11, name: 'XunFeng-1.2.4-arm64.apk', size: 70_000_000, digest: 'sha256:aaaa' },
+  { id: 11, name: 'XunFeng-1.2.4-arm64.zip', size: 70_000_000, digest: 'sha256:aaaa' },
   { id: 12, name: 'XunFeng-1.2.4-Setup.exe', size: 180_000_000, digest: 'sha256:bbbb' },
 ];
-eq('桌面挑 Setup.exe', pickAsset(assets, 'win')?.id === 12);
-eq('安卓挑 apk', pickAsset(assets, 'android')?.id === 11);
-eq('没有对应平台的包就返回 null', pickAsset([assets[1]!], 'android') === null);
+eq('挑 Setup.exe，不拿别的后缀', pickAsset(assets)?.id === 12);
+eq('没有安装包就返回 null', pickAsset([assets[0]!]) === null);
 
 // ---- GitHub 返回值的收拢 ----
 const normalized = normalizeReleases([
@@ -69,26 +68,23 @@ const list: Release[] = [
   release('1.2.6', { prerelease: true }),
   release('1.2.4'),
 ];
-eq('当前 1.2.2：挑到 1.2.4，跳过草稿和预发布', latestFor(list, '1.2.2', 'win')?.version === '1.2.4');
-eq('已经是最新：没有可装的版本', latestFor(list, '1.2.4', 'win') === null);
-eq('比最新还新（开发版）：不提示降级', latestFor(list, '1.3.0', 'win') === null);
-eq('只有 apk 的版本，桌面端不提示', latestFor([release('1.2.4', { assets: [assets[0]!] })], '1.2.2', 'win') === null);
+eq('当前 1.2.2：挑到 1.2.4，跳过草稿和预发布', latestFor(list, '1.2.2')?.version === '1.2.4');
+eq('已经是最新：没有可装的版本', latestFor(list, '1.2.4') === null);
+eq('比最新还新（开发版）：不提示降级', latestFor(list, '1.3.0') === null);
+eq('没有 Setup.exe 的版本不提示', latestFor([release('1.2.4', { assets: [assets[0]!] })], '1.2.2') === null);
 
 // ---- 该提示什么 ----
-const withToken = await checkUpdate({ current: '1.2.2', platform: 'win', releases: list });
+const withToken = await checkUpdate({ current: '1.2.2', releases: list });
 eq('有新版：带版本号', withToken.latest?.version === '1.2.4');
 eq('有新版：带更新说明', (withToken.latest?.notes ?? '').includes('1.2.4 的说明'));
 eq('有新版：带安装包信息和 sha256', withToken.latest?.asset.digest === 'sha256:bbbb');
 
-const upToDate = await checkUpdate({ current: '1.2.4', platform: 'win', releases: list });
+const upToDate = await checkUpdate({ current: '1.2.4', releases: list });
 eq('已是最新：不提示', upToDate.latest === null);
 eq('已是最新：能查到这一版的说明（升级完要弹的就是它）', upToDate.self?.notes === '1.2.4 的说明');
 
-const anonymous = await checkUpdate({ current: '1.2.2', platform: 'win', releases: list });
+const anonymous = await checkUpdate({ current: '1.2.2', releases: list });
 eq('公开仓库：不带令牌也照常提示', anonymous.enabled === true && anonymous.latest?.version === '1.2.4');
-
-const android = await checkUpdate({ current: '1.2.2', platform: 'android', releases: list });
-eq('安卓拿的是 apk', android.latest?.asset.name.endsWith('.apk') === true);
 
 let failures = 0;
 for (const [name, passed] of checks) {

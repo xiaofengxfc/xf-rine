@@ -53,7 +53,6 @@ import PatternsStrip from './PatternsStrip.tsx';
  */
 const CHART_FONT = '"JetBrains Mono", "Cascadia Mono", ui-monospace, "SF Mono", Consolas, monospace';
 const CHART_FONT_SIZE = 11;
-const MOBILE_CHART_FONT_SIZE = 10;
 /**
  * 默认一屏放多少根 K 线 —— 按像素宽度算，不写死根数。
  *
@@ -149,11 +148,11 @@ function readPatterns(): boolean {
 const EMPTY_HITS: PatternHit[] = [];
 
 /**
- * 手指点下去、还没抬起来（或者刚抬起来）多快算「一次点按」。
+ * 指针按下去、还没抬起来（或者刚抬起来）多快算「一次点按」。
  *
- * 手机上滑图看历史，干净利落的一拖是 8~10px 起步；低于这个距离的多半是想点一下，
- * 手只是抖了抖。抬起来之后按住不放，读数就一直留在那一根上 —— 这是手机端
- * 「不用长按也能看数值」的关键：点一下、手指不用压在屏幕上。
+ * 拖动图表看历史时，干净利落的一拖是 8~10px 起步；低于这个距离的多半是想点一下，
+ * 手只是抖了抖。抬起来之后按住不放，读数就一直留在那一根上 ——
+ * 「不用长按也能看数值」的关键就在这里：点一下、指头不用压在屏幕上。
  */
 const TAP_MAX_MOVE = 8;
 
@@ -293,7 +292,7 @@ interface Props {
   onManualLevels: (prices: number[]) => void;
   /** 解锁并连上了，图上那个「市价平」才可按 */
   canClose: boolean;
-  /** 图上直接平仓。和持仓卡里那个是同一个接口，只是挪到手指边上 —— 手机上原来要滑到底才够得着 */
+  /** 图上直接平仓。和持仓卡里那个是同一个接口，只是挪到了图边上 */
   onClosePosition: (contract: string, direction: 'long' | 'short') => void;
   /**
    * 右键取价：把鼠标所在的价格带进下单面板的 限价 / 止损 / 止盈，
@@ -479,33 +478,6 @@ export default function ChartPane({
   const [sparse, setSparse] = useState<{ count: number; flat: number } | null>(null);
 
   /**
-   * 窄屏（手机竖屏）。
-   *
-   * 档位那条标注是**沿横线铺开**画的：宽屏上「支撑 61,985.2 · 触及 71% · 守住 63% ·
-   * 测试 2 次 · 共振 3」占半行正好，到手机上就成了几条整屏彩色横杠，把 K 线全盖住。
-   * 手机上只留「方向 + 价格 + 两个概率」，其余细节下面档位卡里本来就有。
-   */
-  const [narrow, setNarrow] = useState(() => (typeof window === 'undefined' ? false : window.innerWidth < 760));
-  /**
-   * 价格菜单走哪一套排版。
-   *
-   * 桌面是贴在鼠标旁边的小浮层（就地取价），手机上是底部那张卡片 —— 手指够得着、
-   * 不会被自己的手挡住。用 CSS 媒体查询也能做，但「贴着鼠标」这个位置是 JS 算的，
-   * 两处各判一次，总有一处会对不上。
-   *
-   * 和 narrow 一样跟窗口宽度走，但分开一个状态：将来窄屏也放得下浮层时，只改这里就够了。
-   */
-  const [sheet, setSheet] = useState(() => (typeof window === 'undefined' ? false : window.innerWidth < 760));
-  useEffect(() => {
-    const onResize = () => {
-      setNarrow(window.innerWidth < 760);
-      setSheet(window.innerWidth < 760);
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  /**
    * 数一下视口里有多少根平价 K 线。
    *
    * 冷门币这个比例能到 100%，图上一整片都是灰线 —— 不说明的话就是一种「K 线残缺」。
@@ -634,8 +606,8 @@ export default function ChartPane({
     pattern: PatternHit | null;
   } | null>(null);
   /**
-   * 点按钉住的那一根。手机上没有光标，松手之后十字线就没了 ——
-   * 数值要留在屏幕上，就得靠自己记住「刚才点的是哪一根」。
+   * 点按钉住的那一根。指针一移开，十字线挑的那一根就不作数了 ——
+   * 数值要留在屏幕上，就得自己记住「刚才点的是哪一根」。
    *
    * 只记时间不记下标：点完之后旁边补进来一页历史，下标会整体往后挪，时间不会。
    */
@@ -867,7 +839,7 @@ export default function ChartPane({
      *     库里这条事件同样会发，于是读数顺着同一条路走，不必写两套。
      *
      * 手指松开 > 点按保留时长之后，钉住的那一格收掉；鼠标移开图外时保留
-     * （桌面端点一下想要留下数字，和手机是同一个诉求），再点一下就取消。
+     * （点一下就想留下数字，这是同一个诉求），再点一下就取消。
      */
     const readout = (param: MouseEventParams<Time>) => {
       const hold = pinnedRef.current;
@@ -928,9 +900,9 @@ export default function ChartPane({
     /**
      * 点按：把十字线摆到点中那一根上，再交给 readout 去算读数。
      *
-     * 库的默认手势是「长按 240ms 才进入看数值的模式」。手机上那是两步操作：
+     * 库的默认手势是「长按 240ms 才进入看数值的模式」，那是两步操作：
      * 先按住不动，等十字线出来，再抬手。这里改成点一下就摆上去 ——
-     * 手指按下去的那一刻就已经知道落在哪根 K 线上了，没必要等。
+     * 按下去的那一刻就已经知道落在哪根 K 线上了，没必要等。
      *
      * 拖图的判定放在 capture 阶段（见下面手势守卫那段）：抬手那一瞬间还在手势里，
      * 就说明这一下是拖动，根本不会走到这里。所以这里不用再判距离。
@@ -976,8 +948,8 @@ export default function ChartPane({
       /**
        * 读数在这里自己算一遍，不等十字线事件。
        *
-       * setCrosshairPosition 标的是 synthetic position，它不会像手指移动那样把读数推回来；
-       * 等它回调的话，手机上点一下总要慢半拍，还容易看起来像「点了没反应」。数据就在手里，直接填。
+       * setCrosshairPosition 标的是 synthetic position，它不会像指针移动那样把读数推回来；
+       * 等它回调的话，点一下总要慢半拍，还容易看起来像「点了没反应」。数据就在手里，直接填。
        */
       setLegend({
         o: bar.open,
@@ -1026,7 +998,7 @@ export default function ChartPane({
     /**
      * 鼠标离开整张图：没钉住就把读数收起来。
      *
-     * 手机上「离开」就是松手，走的是点按那一条（读数会留着等几秒）；桌面上鼠标划出图外
+     * 触屏没有「离开」，松手走的是点按那一条（读数会留着等几秒）；鼠标划出图外
      * 还留着一行数字，会让人以为现在指着的还是它。
      */
     const onLeave = (event: MouseEvent) => {
@@ -1289,7 +1261,7 @@ export default function ChartPane({
     dropPinRef.current = dropPin;
 
     /**
-     * 手机上没有 Esc；桌面按 Esc 取消钉住的读数，和右键菜单一个习惯。
+     * 按 Esc 取消钉住的读数，和右键菜单一个习惯。
      * 键盘事件挂在 window 上：焦点不在 canvas 里也得管用。
      */
     const onKey = (e: KeyboardEvent) => {
@@ -1397,9 +1369,9 @@ export default function ChartPane({
   /**
    * 钉住某一根时，十字线亮一档。
    *
-   * 平时的十字线是给「鼠标正停在这儿」用的，压得很淡，免得挡住 K 线。手机上点一下之后
-   * 手指已经抬起来了，这条线是「刚才点的那一根」唯一的参照 —— 淡到看不见就等于没标记。
-   * 松手八秒后自动收掉（见下面那条 effect），桌面移开鼠标或开始拖图也收掉。
+   * 平时的十字线是给「鼠标正停在这儿」用的，压得很淡，免得挡住 K 线。点一下之后
+   * 指针可能已经移开了，这条线是「刚才点的那一根」唯一的参照 —— 淡到看不见就等于没标记。
+   * 松手八秒后自动收掉（见下面那条 effect），移开鼠标或开始拖图也收掉。
    */
   useEffect(() => {
     const c = chartColors(theme);
@@ -1414,14 +1386,14 @@ export default function ChartPane({
 
   useEffect(() => {
     chartRef.current?.applyOptions({
-      layout: { fontSize: narrow ? MOBILE_CHART_FONT_SIZE : CHART_FONT_SIZE },
+      layout: { fontSize: CHART_FONT_SIZE },
     });
-  }, [narrow]);
+  }, []);
 
   /**
    * 点按钉住的那一格，过一会儿自己收掉。
    *
-   * 手机上点一下是想「看一眼这根的数字」，不是想把它固定在图上。留着不动的后果很具体：
+   * 点一下是想「看一眼这根的数字」，不是想把它固定在图上。留着不动的后果很具体：
    * 过一会儿人已经看别处了，左上角还挂着一根很久以前的 K 线读数，和顶上的现价对不上。
    *
    * 计时从**最后一次钉住**开始：连着点了几根，最后一根读完再走。
@@ -2000,19 +1972,12 @@ export default function ChartPane({
     }
     const targetTag = target === plugins.bar ? 'b' : target === plugins.line ? 'l' : 'p';
     const sig = [
-      theme, storageKey, targetTag, shownHits.length, narrow ? 'n' : 'w',
+      theme, storageKey, targetTag, shownHits.length,
       shownHits[0]?.time ?? 0, shownHits[shownHits.length - 1]?.time ?? 0, hash,
     ].join('|');
     if (sig === markerSigRef.current) return;
     markerSigRef.current = sig;
-    /**
-     * 手机上的箭头要画大一点。
-     *
-     * 库画形状的直径是 min(max(barSpacing, 12), 30) 再乘一个系数，`size` 是在这个数上再乘一次；
-     * size 压到 0.6 时，5px 间距下只剩 7px 左右 —— 对着屏幕点，十次里点中不了几次。
-     * 手机上给 1：直径落在 13~18px，和手指的落点对得上，一排箭头也不至于糊成一条。
-     */
-    const markerSize = narrow ? 1 : 0.6;
+    const markerSize = 0.6;
     /**
      * 方向跟着形态的教科书语义走：bull 画 arrowUp（绿），bear 画 arrowDown（红）。
      *
@@ -2031,8 +1996,8 @@ export default function ChartPane({
     for (const p of [plugins.price, plugins.bar, plugins.line]) if (p !== target) p.setMarkers([]);
     target.setMarkers(list);
     // storageKey 也是依赖：切周期会重建图表，新图要把同一批箭头重新挂上；
-    // 画法（drawMode）决定了该挂在哪条序列上；narrow 决定箭头画多大
-  }, [shownHits, theme, storageKey, drawMode, candleStyle, narrow]);
+    // 画法（drawMode）决定了该挂在哪条序列上
+  }, [shownHits, theme, storageKey, drawMode, candleStyle]);
 
   // ---- 视口记忆；往回拖到底时向上要一页更早的 K 线 ----
   useEffect(() => {
@@ -2143,7 +2108,6 @@ export default function ChartPane({
     candleStyle,
     drawMode,
     storageKey,
-    narrow,
   });
   /**
    * 右侧价格轴的小数位跟着合约的最小变动价走。
@@ -2215,9 +2179,7 @@ export default function ChartPane({
   /**
    * 从读数卡片上直接取价：把菜单开在钉住的那根 K 线上。
    *
-   * 手机上没有右键，而「拿到这个价去下单」是看盘最常做的下一步。菜单位置按这一根
-   * 在画布上的坐标算（不是按手指），所以点卡片和右键点到同一根，结果完全一样；
-   * 桌面上打开的还是贴鼠标的小浮层，手机上换成底部那张卡片（见 sheet）。
+   * 位置按这一根在画布上的坐标算，所以点卡片和右键点到同一根，结果完全一样。
    */
   const openMenuAt = useCallback((time: number, price: number) => {
     const chart = chartRef.current;
@@ -2389,7 +2351,7 @@ export default function ChartPane({
            * 研究台没有下单面板，但「哪一根、什么形态」照样要看 —— 所以读数整块照给，
            * 只把下面那两枚取价按钮藏起来（onPickPrice 在那里本来就是空函数）。
            */
-          <div className={'chart-badge' + (narrow ? ' narrow' : '') + (pinned ? ' pinned' : '')}>
+          <div className={'chart-badge' + (pinned ? ' pinned' : '')}>
             {!legend && <div className="cb-ohlc dim">这一根已经不在图上了 · 点一下别处</div>}
             {legend && <>
             <div className="cb-ohlc">
@@ -2419,7 +2381,6 @@ export default function ChartPane({
             )}
             {/*
               点一下就能做的事，右键之外再给一条明路。
-              手机上「长按呼出」本来就是这里要拆掉的东西，按钮是它的替代品：
               读数已经钉在某根上了，取这一根的价格去下单是同一件事的下一步。
             */}
             {pinned && !research && (
@@ -2447,7 +2408,7 @@ export default function ChartPane({
         {/*
           左下角这几句排成一列。
           以前「持仓停更」在右上、「成交稀疏」在左下、「历史到头」在它上面一格 —— 三个绝对位置，
-          手机上一屏只放得下一条，停更那一条还正好盖住顶上的读数角标。
+          面板一窄就只能放得下一条，停更那一条还正好盖住顶上的读数角标。
         */}
         {(stale || (historyEnd && atEdge) || (sparse && flatShare >= SPARSE_SHARE)) && (
           <div className="chart-hints">
@@ -2485,11 +2446,6 @@ export default function ChartPane({
                       {live.pct !== null && <span className="dim"> ({fmtPct(live.pct, 2)})</span>}
                     </span>
                   </div>
-                  {liqPrice > 0 && !noLiquidation && (
-                    <div className="cp-liq-mobile warn">
-                      强平 {estimatedLiq ? '≈ ' : ''}{fmtPrice(liqPrice, priceRound)}
-                    </div>
-                  )}
                   <div className="cp-mid">
                     <span className="cp-entry">开仓 {fmtPrice(p.entryPrice, priceRound)}</span>
                     <span className="cp-mark">标记 {fmtPrice(live.price, priceRound)}</span>
@@ -2538,12 +2494,8 @@ export default function ChartPane({
             onContextMenu={(e) => { e.preventDefault(); setMenu(null); }}
           >
             <div
-              /*
-               * 手机上是一张底部卡片：左右贴边、贴着屏幕下方，手指够得着，也不会被自己的手挡住。
-               * 桌面还是贴着鼠标的小浮层 —— 位置由 JS 算，两套排版在这里分开，不和 CSS 媒体查询打架。
-               */
-              className={'price-menu' + (sheet ? ' sheet' : '')}
-              style={sheet ? undefined : {
+              className="price-menu"
+              style={{
                 left: Math.min(menu.x, Math.max(0, (hostRef.current?.clientWidth ?? 400) - 200)),
                 top: Math.min(menu.y, Math.max(0, (hostRef.current?.clientHeight ?? 300) - 250)),
               }}
@@ -2584,7 +2536,7 @@ export default function ChartPane({
                 </button>
               ))}
               <div className="pm-foot">
-                {sheet ? '点上面任意一项取出这个价 · 点空白处关掉' : '右键取价 · 点空白处关掉'}
+                右键取价 · 点空白处关掉
               </div>
             </div>
           </div>
@@ -2594,7 +2546,7 @@ export default function ChartPane({
 
       {/*
         形态列表：图上那个箭头不好瞄的时候，从这里点一条 —— 点一下就把视口挪到那一根、
-        把十字线摆上去、读数卡片展开形态。手机上这条比「点箭头」容易得多。
+        把十字线摆上去、读数卡片展开形态。小窗口里这条比「点箭头」容易得多。
       */}
       {showPatterns && <PatternsStrip hits={shownHits} onPick={pickPattern} />}
     </>

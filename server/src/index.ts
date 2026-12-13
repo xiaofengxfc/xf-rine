@@ -4,9 +4,8 @@ import { Readable } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { timingSafeEqual } from 'node:crypto';
-import { allowedOrigin, isLoopbackAddress } from './httpSecurity.js';
-import { config, keyHint, restBaseUrl, envLabel, exchangeLabel, ENV_PATH, lanEnabled, lanUrls, moduleDir } from './config.js';
+import { isLocalOrigin } from './httpSecurity.js';
+import { config, keyHint, restBaseUrl, envLabel, exchangeLabel, ENV_PATH, moduleDir } from './config.js';
 import { router } from './routes.js';
 // 行情连接跟着所选交易所走：Gate 一套、Bitget 一套，对页面是同一个协议
 import { attachMarketHub, marketHubStatus, closeMarketHub } from './exchange/index.js';
@@ -23,80 +22,24 @@ app.use('/api/backup', express.json({ limit: '16mb' }));
 app.use(express.json({ limit: '256kb' }));
 
 /**
- * 手机端（以及任何装在 WebView 里的页面）访问时的跨域。
+ * 只服务本机页面。
  *
- * Capacitor 页面从 http://localhost 读取，服务端可能在本机手机，也可能在远程电脑，
- * 两者的源不一样 —— 少了这几个头，浏览器连请求都不发。
- *
- * 但不能回 *：本机这个端口后面是下单、平仓、改密钥，而浏览器对 127.0.0.1 的
- * 请求没有同源保护以外的任何防线 —— 别人的网页只要发一个跨域请求就能打到
- * /api/trade/arm 和 /api/order（还有 /api/config/keys）。所以只回显「自己人」的源：
- * 回环地址（桌面窗口 / 本地 Vite / Capacitor 都是这个），或者与请求 Host 相同的局域网 IP 字面量。
- * 别的源一律不给头，写操作直接 403。
+ * 页面由这个服务端自己托管（桌面窗口、本机浏览器、开发时的 Vite 代理都走回环地址），
+ * 接口后面是下单、平仓、改密钥 —— 别的源发来的写请求一律拒掉。
  */
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET' || req.method === 'HEAD') {
     // Account, position and PnL snapshots change independently of the page URL.
-    // Browsers and embedded WebViews must revalidate each live API poll.
+    // Browsers must revalidate each live API poll.
     res.setHeader('Cache-Control', 'no-store');
   }
   const origin = String(req.header('origin') ?? '');
-  const allowed = allowedOrigin(origin, String(req.header('host') ?? ''));
-  if (allowed) {
-    res.setHeader('Access-Control-Allow-Origin', allowed);
-    res.setHeader('Vary', 'Origin');
-  } else if (origin && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+  const write = req.method !== 'GET' && req.method !== 'HEAD';
+  if (write && origin && !isLocalOrigin(origin)) {
     res.status(403).json({ error: 'BAD_ORIGIN', detail: '这个页面不是本机的，改数据的请求一律不办' });
     return;
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type, x-arm-token, x-remote-token');
-  res.setHeader('Access-Control-Max-Age', '600');
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
-    return;
-  }
   next();
-});
-
-/** 定长比较，别让「一位一位试」从响应时间里读出答案 */
-function tokenOk(given: string): boolean {
-  const want = config.remoteToken;
-  if (!want) return true;
-  if (!given || given.length !== want.length) return false;
-  return timingSafeEqual(Buffer.from(given), Buffer.from(want));
-}
-
-/**
- * 口令是不是连本机也拦。
- *
- * 电脑上是「只听回环」的，从别的机器来的才要口令；本机浏览器和桌面窗口不受影响。
- * 手机 App 不是这个情况：服务端就绑在 127.0.0.1:8787，而 Android 上的回环是整个设备共用的，
- * 同一台手机里别的应用也能摸到这个端口 —— 那后面是下单和密钥。
- * 所以手机上要求「连本机也带口令」，口令每次启动随机生成，只给 App 自己的页面。
- */
-const requireToken = process.env.XFRINE_REQUIRE_TOKEN === '1';
-
-/**
- * 手机访问的口令。
- *
- * 绑在 0.0.0.0 上之后，同一个 Wi-Fi 里的任何设备都能连到这个端口，
- * 而端口后面是下单、平仓、撤单 —— 没有口令等于把仓位交给整栋楼。
- *
- * 平时只拦「从别的机器来的」请求：桌面窗口和本机浏览器走的是回环地址，不受影响。
- * 手机上连本机也要拦，那种情形由上面的 requireToken 打开。
- */
-app.use('/api', (req, res, next) => {
-  if (!requireToken && (!lanEnabled() || isLoopbackAddress(req.socket.remoteAddress ?? ''))) {
-    next();
-    return;
-  }
-  const given = String(req.header('x-remote-token') ?? req.query.token ?? '');
-  if (tokenOk(given)) {
-    next();
-    return;
-  }
-  res.status(401).json({ error: 'REMOTE_TOKEN_REQUIRED', detail: '这台服务端只接受带访问口令的连接，口令在电脑的设置页里' });
 });
 
 app.use('/api', router);
@@ -105,7 +48,6 @@ app.use('/api', router);
  * 自动更新：查版本、下载安装包。
  *
  * 查的是 GitHub 的 Release，公开仓库匿名读取就够（私有 fork 可以带令牌，见 update.ts）。
- * 平台由客户端报上来：桌面端和安卓要的包不一样。
  *
  * 下载走服务端中转，不让客户端直接拿 GitHub 的地址：服务端本来就会挑直连还是代理出网
  * （net.ts），一百多兆的包也能跟着走对路；客户端那边也不必处理跨域和重定向。
@@ -115,10 +57,9 @@ app.use('/api', router);
 let lastUpdateError = '';
 let lastUpdateErrorAt = 0;
 
-app.get('/api/update/check', async (req, res) => {
-  const platform = req.query.platform === 'android' ? 'android' : 'win';
+app.get('/api/update/check', async (_req, res) => {
   try {
-    const result = await checkUpdate({ current: APP_VERSION, platform });
+    const result = await checkUpdate({ current: APP_VERSION });
     if (result.error && (result.error !== lastUpdateError || Date.now() - lastUpdateErrorAt > 10 * 60_000)) {
       lastUpdateError = result.error;
       lastUpdateErrorAt = Date.now();
@@ -133,7 +74,6 @@ app.get('/api/update/check', async (req, res) => {
 });
 
 app.get('/api/update/download', async (req, res) => {
-  const platform = req.query.platform === 'android' ? 'android' : 'win';
   const version = String(req.query.version ?? '').trim();
   if (!version) {
     res.status(400).json({ error: 'VERSION_REQUIRED', detail: '缺少要下载的版本号' });
@@ -143,9 +83,9 @@ app.get('/api/update/download', async (req, res) => {
   const ctl = new AbortController();
   res.on('close', () => ctl.abort());
   try {
-    const opened = await openAsset({ version, platform, signal: ctl.signal });
+    const opened = await openAsset({ version, signal: ctl.signal });
     if (!opened) {
-      res.status(404).json({ error: 'NOT_FOUND', detail: '这个版本没有对应平台的安装包' });
+      res.status(404).json({ error: 'NOT_FOUND', detail: '这个版本没有对应的安装包' });
       return;
     }
     const { asset, upstream } = opened;
@@ -185,13 +125,8 @@ app.get('/api/health', (_req, res) => {
 // 生产模式：直接托管已打包的前端。
 // 桌面端把 web/dist 放在 resources/web-dist，用 WEB_DIST 指过来；
 // 开发时还是往上两级找 web/dist。
-/** 手机端只有接口：页面由 App 自己从内置资源里发，不需要（也不该）在这里再托管一份 */
-const apiOnly = process.env.XFRINE_API_ONLY === '1';
-
 const webDist = (process.env.WEB_DIST ?? '').trim() || resolve(moduleDir(), '../../web/dist');
-if (apiOnly) {
-  // 什么都不做：只提供 /api 和 /ws
-} else if (existsSync(webDist)) {
+if (existsSync(webDist)) {
   app.use(express.static(webDist));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
@@ -233,20 +168,7 @@ app.use('/api', (req, res) => {
 
 const server = createServer(app);
 
-// WebSocket 也过同一道口令。浏览器升级请求带不了自定义头，所以口令走查询参数。
-const wss = new WebSocketServer({
-  server,
-  path: '/ws',
-  verifyClient: (info, cb) => {
-    if (!requireToken && (!lanEnabled() || isLoopbackAddress(info.req.socket.remoteAddress ?? ''))) return cb(true);
-    let token = '';
-    try {
-      token = new URL(info.req.url ?? '/', 'http://localhost').searchParams.get('token') ?? '';
-    } catch { /* 地址畸形就当没带口令 */ }
-    if (tokenOk(token)) return cb(true);
-    cb(false, 401, 'Unauthorized');
-  },
-});
+const wss = new WebSocketServer({ server, path: '/ws' });
 // 等代理探完再连：直连被重置的网络里，先连一次只会白掉一次线、白推一次 gate_down
 void primeProxy().then(() => attachMarketHub(wss));
 
@@ -268,21 +190,6 @@ setInterval(() => {
   console.warn('[ws] ' + config.exchange + ' 行情掉线，正在重连…');
 }, 30_000).unref();
 
-/**
- * 绑在 0.0.0.0 上却没有口令，等于把交易接口挂到局域网上裸奔。
- * 这种配置直接拒绝启动，比启动之后让人以为「只是手机上连不上」强。
- */
-if (lanEnabled() && !config.remoteToken) {
-  console.error('  [fatal] HOST=' + config.host + ' 是给手机开的门，必须同时设 REMOTE_TOKEN，否则拒绝启动。');
-  process.exit(1);
-}
-
-// 手机 App 里要求「连本机也带口令」，那就必须真有口令，否则这道门形同虚设
-if (requireToken && !config.remoteToken) {
-  console.error('  [fatal] XFRINE_REQUIRE_TOKEN=1 但没有 REMOTE_TOKEN，拒绝启动。');
-  process.exit(1);
-}
-
 // 端口被占（比如另一个实例、或者开发时的服务还开着）时说清楚，别只抛一句 EADDRINUSE。
 server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') {
@@ -293,7 +200,7 @@ server.on('error', (err: NodeJS.ErrnoException) => {
   process.exit(1);
 });
 
-server.listen(config.port, config.host, () => {
+server.listen(config.port, '127.0.0.1', () => {
   const k = keyHint();
   console.log('');
   console.log('  巡风日内台  http://127.0.0.1:' + config.port);
@@ -303,11 +210,6 @@ server.listen(config.port, config.host, () => {
   console.log('  下单      ' + (config.liveTrading ? '已开启' + (config.env === 'live' ? ' —— 用的是真钱，谨慎' : '（模拟盘假钱）') : '关闭（只读）'));
   console.log('  配置      ' + ENV_PATH);
   console.log('  更新      版本 ' + (APP_VERSION || '未知') + '，启动时查一次 GitHub Release');
-  if (lanEnabled()) {
-    const urls = lanUrls(config.port);
-    console.log('  手机      ' + (urls.length ? urls.join('  ') : '没找到局域网地址（没连 Wi-Fi？）'));
-    console.log('           口令 ' + (config.remoteToken ? config.remoteToken.slice(0, 2) + '••••' + config.remoteToken.slice(-2) : '未设置'));
-  }
   console.log('');
 });
 

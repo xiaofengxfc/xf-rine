@@ -31,7 +31,7 @@ export function exchange(): Exchange {
 /**
  * 页面到服务端这一跳的心跳。
  *
- * 页面那颗「行情已连接」不能只看 readyState：代理节点掉线、TUN 黑洞、手机切前后台之后，
+ * 页面那颗「行情已连接」不能只看 readyState：代理节点掉线、TUN 黑洞、电脑休眠之后，
  * TCP 常常还举着，连接状态是 OPEN 却一帧都不来 —— 页面就绿着、K 线不动，只能刷新。
  * 每 10 秒推一条心跳，页面据此判断「多久没消息」，超时自己重连（见 web 的 useMarketFeed）。
  *

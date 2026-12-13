@@ -1,14 +1,16 @@
-import { allowedOrigin, isLoopbackAddress } from '../src/httpSecurity.js';
+import { isLocalOrigin, isLoopbackAddress } from '../src/httpSecurity.js';
 
 const checks: [string, boolean][] = [
-  ['reject DNS origins even when their host matches the request',
-    allowedOrigin('http://evil.example:8787', 'evil.example:8787') === ''],
-  ['allow matching IPv4 LAN origins',
-    allowedOrigin('http://192.168.1.7:8787', '192.168.1.7:8787') === 'http://192.168.1.7:8787'],
-  ['allow matching IPv6 LAN origins',
-    allowedOrigin('http://[fd00::7]:8787', '[fd00::7]:8787') === 'http://[fd00::7]:8787'],
+  ['reject non-loopback origins even when their host matches the request',
+    isLocalOrigin('http://evil.example:8787') === false],
+  ['reject LAN IP origins',
+    isLocalOrigin('http://192.168.1.7:8787') === false],
+  ['reject the opaque origin',
+    isLocalOrigin('null') === false],
   ['allow loopback browser origins',
-    allowedOrigin('http://localhost:5173', '127.0.0.1:8787') === 'http://localhost:5173'],
+    isLocalOrigin('http://localhost:5173') === true],
+  ['allow desktop window origins',
+    isLocalOrigin('http://127.0.0.1:8787') === true],
   ['recognize IPv4 loopback', isLoopbackAddress('127.0.0.1')],
   ['recognize IPv4-mapped loopback', isLoopbackAddress('::ffff:127.0.0.1')],
   ['recognize IPv6 loopback', isLoopbackAddress('::1')],
