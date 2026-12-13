@@ -141,8 +141,31 @@ const EX_INFO: Record<'gate' | 'bitget', Record<'testnet' | 'live', EnvInfo>> = 
 export default function SettingsDialog({ config, contract = '', interval = '', onClose, onSaved, onToast }: Props) {
   const [tab, setTab] = useState<Tab>(config?.env ?? 'testnet');
   const bodyRef = useRef<HTMLDivElement>(null);
+  /**
+   * 下面还有没有内容。
+   *
+   * 竖滚动条藏掉了（见 .set-body），总得留个「还没到底」的提示，否则备份那种长页
+   * 看起来就是「到此为止」。滚到底就撤掉渐隐，不然最后一行永远是淡的。
+   */
+  const [more, setMore] = useState(false);
+  const innerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [tab]);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+    measure();
+    el.addEventListener('scroll', measure, { passive: true });
+    // 内容自己变高（接口体检出结果、导出后多出「复制备份文本」）也要重算，
+    // 光看滚动位置会漏掉：容器高度固定，scrollHeight 变了但 el 的盒子没变
+    const ro = new ResizeObserver(measure);
+    if (innerRef.current) ro.observe(innerRef.current);
+    return () => {
+      el.removeEventListener('scroll', measure);
+      ro.disconnect();
+    };
   }, [tab]);
   // 两套密钥各存各的，互不覆盖：填实盘的不该把模拟盘那格冲掉
   const [testKey, setTestKey] = useState('');
@@ -503,7 +526,13 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
     } finally { setBkBusy(false); }
   }
 
-  function envTab(env: 'testnet' | 'live') {
+  /**
+   * 密钥页的正文。
+   *
+   * 动作按钮不在这里 —— 它们由下面的 envActions 交给窗口底部的固定动作条，
+   * 内容再长也不用滚到底才找得到「保存」。
+   */
+  function envBody(env: 'testnet' | 'live') {
     const ex = config?.exchange ?? 'gate';
     const exName = config?.exchangeLabel ?? (ex === 'bitget' ? 'Bitget' : 'Gate');
     const info = EX_INFO[ex][env];
@@ -518,7 +547,7 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
 
     return (
       <>
-        <div className="hint" style={{ marginBottom: 12 }}>
+        <div className="set-note">
           {isCurrent ? (
             <>这是<b>当前环境</b>，打 <code>{info.host}</code>，下单用的是{info.money}。</>
           ) : (
@@ -527,54 +556,57 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
         </div>
 
         {env === 'live' && (
-          <div className="field">
-            <label className="ip-label">
-              <span>当前 IP</span>
-              <button
-                className="link-btn"
-                onClick={() => {
-                  // 手动点的这次一定真的去问，问完把结果说出来 —— 否则 IP 没变就什么反馈都没有
-                  void loadIp(true).then((r) => {
-                    onToast(r.ok ? 'ok' : 'err', r.ok ? '已重新检测' : '检测失败', r.ok ? r.ip : r.error);
-                  });
-                }}
-                disabled={ipBusy}
-                title="换了网络或代理之后点这里"
-              >
-                {ipBusy ? '检测中…' : '重新检测'}
-              </button>
-            </label>
-            <div className="ip-row">
-              <input
-                className="input"
-                readOnly
-                spellCheck={false}
-                value={ip?.ok ? ip.ip ?? '' : ''}
-                placeholder={ipBusy ? '检测中…' : '没检测到'}
-                onFocus={(e) => e.currentTarget.select()}
-              />
-              <button className="btn ghost ip-copy" onClick={copyIp} disabled={!(ip)?.ok}>复制</button>
-            </div>
-            <div className="hint mono ip-meta">
-              <span className="ip-geo">
-                {(ip)?.ok
-                  ? [
-                      ip?.country,
-                      ip?.region,
-                      ip?.city,
-                      // 运营商名字前面的 AS 号（AS9808 …）对填白名单没用，去掉
-                      ip?.isp?.replace(/^AS\d+\s+/i, '') ?? '',
-                    ].filter(Boolean).join(' · ')
-                  : (ip?.error ?? '')}
-              </span>
-              {/* 检测时间：点了「重新检测」有没有真的重查，看这个 */}
-              {ip?.ok && (
-                <span className="ip-time">
-                  检测于 {new Date(ip.at).toLocaleTimeString('zh-CN', { hour12: false })}
+          <div className="set-sec">
+            <h3>出口 IP</h3>
+            <div className="field">
+              <label className="ip-label">
+                <span>当前 IP</span>
+                <button
+                  className="link-btn"
+                  onClick={() => {
+                    // 手动点的这次一定真的去问，问完把结果说出来 —— 否则 IP 没变就什么反馈都没有
+                    void loadIp(true).then((r) => {
+                      onToast(r.ok ? 'ok' : 'err', r.ok ? '已重新检测' : '检测失败', r.ok ? r.ip : r.error);
+                    });
+                  }}
+                  disabled={ipBusy}
+                  title="换了网络或代理之后点这里"
+                >
+                  {ipBusy ? '检测中…' : '重新检测'}
+                </button>
+              </label>
+              <div className="ip-row">
+                <input
+                  className="input"
+                  readOnly
+                  spellCheck={false}
+                  value={ip?.ok ? ip.ip ?? '' : ''}
+                  placeholder={ipBusy ? '检测中…' : '没检测到'}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <button className="btn ghost ip-copy" onClick={copyIp} disabled={!(ip)?.ok}>复制</button>
+              </div>
+              <div className="hint mono ip-meta">
+                <span className="ip-geo">
+                  {(ip)?.ok
+                    ? [
+                        ip?.country,
+                        ip?.region,
+                        ip?.city,
+                        // 运营商名字前面的 AS 号（AS9808 …）对填白名单没用，去掉
+                        ip?.isp?.replace(/^AS\d+\s+/i, '') ?? '',
+                      ].filter(Boolean).join(' · ')
+                    : (ip?.error ?? '')}
                 </span>
-              )}
+                {/* 检测时间：点了「重新检测」有没有真的重查，看这个 */}
+                {ip?.ok && (
+                  <span className="ip-time">
+                    检测于 {new Date(ip.at).toLocaleTimeString('zh-CN', { hour12: false })}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="hint">
+            <div className="set-note">
               浏览器当前的地址，走代理或 VPN 时就是代理那边的。
               {serverIp?.proxy?.on && (
                 <>
@@ -590,35 +622,60 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
           </div>
         )}
 
-        <div className="field">
-          <label>密钥状态</label>
-          <div className="hint" style={{ fontFamily: 'var(--mono)' }}>
-            {state?.configured ? `已配置 ${state.hint}` : '未配置 —— 只能看盘'}
+        <div className="set-sec">
+          <h3>密钥</h3>
+          {/*
+            密钥状态以前是一个 .field —— 和下面的输入框长得一模一样，但点不动。
+            现在压成一行状态：小圆点 + 一句结论 + 尾号，和「要填的东西」一眼分得开。
+          */}
+          <div className="set-status-row">
+            <span className={'set-status' + (state?.configured ? ' on' : '')}>
+              <i />
+              {state?.configured ? '已配置' : '未配置'}
+              <span className="set-status-hint">{state?.configured ? state.hint : '只能看盘'}</span>
+            </span>
           </div>
-        </div>
-
-        <div className="field">
-          <label>{info.keyVar}</label>
-          <input className="input" value={k} onChange={(e) => setK(e.target.value)} placeholder="留空表示不修改" spellCheck={false} />
-        </div>
-        <div className="field">
-          <label>{info.secretVar}</label>
-          <input className="input" type="password" value={s} onChange={(e) => setS(e.target.value)} placeholder="留空表示不修改" spellCheck={false} />
-        </div>
-        {info.passVar && (
           <div className="field">
-            <label>{info.passVar}</label>
-            <input className="input" type="password" value={p} onChange={(e) => setP(e.target.value)} placeholder="留空表示不修改" spellCheck={false} />
-            <div className="hint">
-              Bitget 创建 API 时自己设的那串口令。它不在这里填，读账户和下单都会被拒
-              （报「无效的 PASSPHRASE」），而密钥本身看着是配好的。
-            </div>
+            <label>{info.keyVar}</label>
+            <input className="input" value={k} onChange={(e) => setK(e.target.value)} placeholder="留空表示不修改" spellCheck={false} />
           </div>
-        )}
+          <div className="field">
+            <label>{info.secretVar}</label>
+            <input className="input" type="password" value={s} onChange={(e) => setS(e.target.value)} placeholder="留空表示不修改" spellCheck={false} />
+          </div>
+          {info.passVar && (
+            <div className="field">
+              <label>{info.passVar}</label>
+              <input className="input" type="password" value={p} onChange={(e) => setP(e.target.value)} placeholder="留空表示不修改" spellCheck={false} />
+              <div className="hint">
+                Bitget 创建 API 时自己设的那串口令。它不在这里填，读账户和下单都会被拒
+                （报「无效的 PASSPHRASE」），而密钥本身看着是配好的。
+              </div>
+            </div>
+          )}
+        <div className="set-note">
+          密钥只写进服务端的 <code>{config?.envPath ?? 'server/.env'}</code>，只有服务端读；
+          页面拿到的永远只有尾号四位。
+          {ex === 'bitget' ? (
+            <>
+              {env === 'testnet' ? (
+                <>模拟盘必须在 Bitget「模拟交易」环境创建 <b>Demo API Key</b>，并填在此模拟盘密钥栏；实盘密钥不能代替 Demo Key。程序会自动使用模拟盘请求标记。遇到 40014 时，检查是否开启了<b>合约仓位读取</b>权限。 </>
+              ) : (
+                <>实盘请填 Bitget 实盘 API Key；遇到 40014 时，检查是否开启了<b>合约仓位读取</b>权限。 </>
+              )}
+              创建密钥时勾选 <b>合约交易 · 读写</b>，并把创建时设的口令（Passphrase）一起填上 —— <b>KEY / SECRET / PASSPHRASE 三样缺一不可</b>。
+              <b>不要开提现权限</b>。
+            </>
+          ) : (
+            <>到 Gate「API 管理」建密钥时勾选 <b>合约交易 · 读写</b> 就够，<b>不要开提现权限</b>。</>
+          )}
+        </div>
+        </div>
 
         {isCurrent && (
-          <>
-            <label className="toggle" style={{ marginBottom: 12 }}>
+          <div className="set-sec">
+            <h3>开关与体检</h3>
+            <label className="toggle">
               <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
               <span>
                 允许下单（LIVE_TRADING）
@@ -629,7 +686,7 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
             </label>
 
             {diag && (
-              <div className="hint" style={{ padding: 9, border: '1px solid var(--line)', borderRadius: 6, marginBottom: 10 }}>
+              <div className="set-note" style={{ marginTop: 10 }}>
                 <div>交易所：{diag.exchangeLabel ?? config?.exchangeLabel ?? 'Gate'} · 环境：{diag.envLabel} · <code>{diag.restBaseUrl}</code></div>
                 <div>私有接口：{diag.privateOk ? <span className="up">正常</span> : <span className="down">{diag.privateError}</span>}</div>
                 {diag.account && (
@@ -648,49 +705,57 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
                 )}
               </div>
             )}
-          </>
+          </div>
         )}
 
-        <div className="hint" style={{ marginBottom: 12 }}>
-          密钥只写进服务端的 <code>{config?.envPath ?? 'server/.env'}</code>，只有服务端读；
-          页面拿到的永远只有尾号四位。
-          {ex === 'bitget' ? (
-            <>
-              {env === 'testnet' ? (
-                <>模拟盘必须在 Bitget「模拟交易」环境创建 <b>Demo API Key</b>，并填在此模拟盘密钥栏；实盘密钥不能代替 Demo Key。程序会自动使用模拟盘请求标记。遇到 40014 时，检查是否开启了<b>合约仓位读取</b>权限。 </>
-              ) : (
-                <>实盘请填 Bitget 实盘 API Key；遇到 40014 时，检查是否开启了<b>合约仓位读取</b>权限。 </>
-              )}
-              创建密钥时勾选 <b>合约交易 · 读写</b>，并把创建时设的口令（Passphrase）一起填上 —— <b>KEY / SECRET / PASSPHRASE 三样缺一不可</b>。
-              <b>不要开提现权限</b>。
-            </>
-          ) : (
-            <>到 Gate「API 管理」建密钥时勾选 <b>合约交易 · 读写</b> 就够，<b>不要开提现权限</b>。</>
-          )}
-        </div>
-
-        <div className="row2">
-          {isCurrent ? (
-            <button className="btn ghost" onClick={runDiag} disabled={busy || switching}>
-              {busy ? '检测中…' : '接口体检'}
-            </button>
-          ) : (
-            <button
-              className="btn ghost"
-              onClick={() => switchEnv(env)}
-              disabled={busy || switching}
-              style={env === 'live' ? { color: 'var(--down)' } : undefined}
-            >
-              {switching ? '切换中…' : '切到这个环境'}
-            </button>
-          )}
-          <button className="btn accent" onClick={() => saveEnv(env)} disabled={busy}>
-            {busy ? '处理中…' : '保存这套密钥'}
-          </button>
-        </div>
       </>
     );
   }
+
+  /** 密钥页底部的动作：体检 / 切换环境，以及保存 */
+  function envActions(env: 'testnet' | 'live') {
+    const isCurrent = env === currentEnv;
+    return (
+      <>
+        {isCurrent ? (
+          <button className="btn ghost" onClick={runDiag} disabled={busy || switching}>
+            {busy ? '检测中…' : '接口体检'}
+          </button>
+        ) : (
+          <button
+            className="btn ghost"
+            onClick={() => switchEnv(env)}
+            disabled={busy || switching}
+            style={env === 'live' ? { color: 'var(--down)' } : undefined}
+          >
+            {switching ? '切换中…' : '切到这个环境'}
+          </button>
+        )}
+        <button className="btn accent" onClick={() => saveEnv(env)} disabled={busy}>
+          {busy ? '处理中…' : '保存这套密钥'}
+        </button>
+      </>
+    );
+  }
+
+  /**
+   * 底部动作条里放什么。
+   *
+   * 只有「整页就一个结论动作」的页签才给动作条（密钥页、AI 页）：内容再长也不用滚到底
+   * 才找得到「保存」。备份和反馈的按钮分别属于它们自己的分段（导出 / 恢复、写信），
+   * 挪到下面反而看不出它作用于哪一段，所以留在原地。
+   */
+  const tabActions = (() => {
+    if (tab === 'testnet' || tab === 'live') return envActions(tab);
+    if (tab === 'ai') {
+      return (
+        <button className="btn accent" onClick={saveAi} disabled={busy}>
+          {busy ? '处理中…' : '保存 AI 配置'}
+        </button>
+      );
+    }
+    return null;
+  })();
 
   return (
     <div className="modal-bg" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -701,10 +766,13 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
         </header>
 
         {/*
-          交易所放在最上面：它决定下面这两格填的是哪一家的密钥。
+          交易所放在最上面：它决定下面这几页填的是哪一家的密钥。
           同一时间只连一家 —— 合约名、张数、持仓、挂单的整套口径都绑在这一个选择上。
+          单独给它一行小标题，是为了别和下面的分类栏看成一排：一个是「连哪家」，
+          一个是「看哪一页」，两件事。
         */}
-        <div className="ex-pick" style={{ marginBottom: 12 }}>
+        <div className="ex-pick">
+          <span className="ex-pick-label">交易所</span>
           <div className="seg" style={{ width: '100%' }}>
             {(['gate', 'bitget'] as const).map((x) => (
               <button
@@ -718,7 +786,7 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
               </button>
             ))}
           </div>
-          <div className="hint" style={{ marginTop: 6 }}>
+          <div className="hint">
             切换会关掉下单开关和 AI 交易（因为换的是另一个账户），两家的密钥各存各的。
           </div>
         </div>
@@ -737,93 +805,103 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
           <button className={tab === 'feedback' ? 'on' : ''} onClick={() => setTab('feedback')}>反馈</button>
         </div>
 
-        <div className="body" ref={bodyRef}>
-          {(tab === 'testnet' || tab === 'live') && envTab(tab)}
+        <div className={'body set-body' + (more ? ' more' : '')} ref={bodyRef}>
+          {/* 内容包一层：ResizeObserver 要有个「高度会变」的东西盯着，容器自己的盒子是不变的 */}
+          <div className="set-body-inner" ref={innerRef}>
+          {(tab === 'testnet' || tab === 'live') && envBody(tab)}
 
           {tab === 'ai' && (
             <>
-              <div className="hint" style={{ marginBottom: 9 }}>
+              <div className="set-note">
                 任何 OpenAI 兼容接口都能用：官方地址、中转站、本地 Ollama 都可以。
                 地址填到 <code>/v1</code> 就行，服务端会自己补后面的路径；填完整路径也认。
-                当前状态：{config?.ai.configured ? <>已配置 <code>{config.ai.hint}</code></> : '未配置'}
               </div>
 
-              <div className="field">
-                <label>接口地址</label>
-                <input className="input" value={aiBase} onChange={(e) => setAiBase(e.target.value)} placeholder="https://api.openai.com/v1" spellCheck={false} />
+              <div className="set-sec">
+                <h3>接口</h3>
+                <div className="field">
+                  <label>接口地址</label>
+                  <input className="input" value={aiBase} onChange={(e) => setAiBase(e.target.value)} placeholder="https://api.openai.com/v1" spellCheck={false} />
+                </div>
+
+                <div className="field">
+                  <label>模型名</label>
+                  <div className="model-pick" ref={pickRef}>
+                    <input
+                      className="input"
+                      value={aiModel}
+                      onChange={(e) => setAiModel(e.target.value)}
+                      onFocus={() => { if (models.length > 0) setPickOpen(true); }}
+                      placeholder="gpt-4o-mini"
+                      spellCheck={false}
+                    />
+                    {models.length > 0 && (
+                      <button
+                        className="model-arrow"
+                        onClick={() => setPickOpen((v) => !v)}
+                        title={`${models.length} 个模型，点开选`}
+                        aria-label="选择模型"
+                      >
+                        ▾
+                      </button>
+                    )}
+                    {pickOpen && models.length > 0 && (
+                      <div className="model-list" role="listbox">
+                        {models.map((m) => (
+                          <button
+                            key={m}
+                            className={`model-item${m === aiModel ? ' on' : ''}`}
+                            onClick={() => { setAiModel(m); setPickOpen(false); }}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button className="btn ghost" style={{ marginTop: 6 }} onClick={loadModels} disabled={busy || loadingModels}>
+                    {loadingModels ? '拉取中…' : models.length > 0 ? `已拉到 ${models.length} 个 · 重新拉取` : '从接口拉取模型列表'}
+                  </button>
+                  <div className="hint">
+                    拉取用的是上面填的地址和密钥，没保存也能拉。站点不支持这个接口的话直接填名字。
+                  </div>
+                </div>
               </div>
 
-              <div className="field">
-                <label>模型名</label>
-                <div className="model-pick" ref={pickRef}>
+              <div className="set-sec">
+                <h3>密钥</h3>
+                <div className="set-status-row">
+                  <span className={'set-status' + (config?.ai.configured ? ' on' : '')}>
+                    <i />
+                    {config?.ai.configured ? '已配置' : '未配置'}
+                    <span className="set-status-hint">
+                      {config?.ai.configured ? config.ai.hint : 'AI 分析不可用，规则策略照跑'}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="field">
+                  <label>API 密钥</label>
                   <input
                     className="input"
-                    value={aiModel}
-                    onChange={(e) => setAiModel(e.target.value)}
-                    onFocus={() => { if (models.length > 0) setPickOpen(true); }}
-                    placeholder="gpt-4o-mini"
+                    type="password"
+                    value={aiKey}
+                    onChange={(e) => { setAiKey(e.target.value); setClearAiKey(false); }}
+                    placeholder={clearAiKey ? '保存后会被清除' : '留空则不修改'}
                     spellCheck={false}
                   />
-                  {models.length > 0 && (
-                    <button
-                      className="model-arrow"
-                      onClick={() => setPickOpen((v) => !v)}
-                      title={`${models.length} 个模型，点开选`}
-                      aria-label="选择模型"
-                    >
-                      ▾
-                    </button>
-                  )}
-                  {pickOpen && models.length > 0 && (
-                    <div className="model-list" role="listbox">
-                      {models.map((m) => (
-                        <button
-                          key={m}
-                          className={`model-item${m === aiModel ? ' on' : ''}`}
-                          onClick={() => { setAiModel(m); setPickOpen(false); }}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
-                <button className="btn ghost" style={{ marginTop: 6, width: '100%' }} onClick={loadModels} disabled={busy || loadingModels}>
-                  {loadingModels ? '拉取中…' : models.length > 0 ? `已拉到 ${models.length} 个 · 重新拉取` : '从接口拉取模型列表'}
-                </button>
-                <div className="hint" style={{ marginTop: 4 }}>
-                  拉取用的是上面填的地址和密钥，没保存也能拉。站点不支持这个接口的话直接填名字。
+
+                <div className="row2">
+                  <button className="btn ghost" onClick={testAi} disabled={busy || testing}>
+                    {testing ? '测试中…' : '测试连接'}
+                  </button>
+                  <button className="btn ghost" onClick={() => { setAiKey(''); setClearAiKey(true); }} disabled={busy || !config?.ai.configured}>
+                    清除密钥
+                  </button>
                 </div>
-              </div>
 
-              <div className="field">
-                <label>API 密钥</label>
-                <input
-                  className="input"
-                  type="password"
-                  value={aiKey}
-                  onChange={(e) => { setAiKey(e.target.value); setClearAiKey(false); }}
-                  placeholder={clearAiKey ? '保存后会被清除' : '留空则不修改'}
-                  spellCheck={false}
-                />
-              </div>
-
-              <div className="row2" style={{ marginBottom: 10 }}>
-                <button className="btn ghost" onClick={testAi} disabled={busy || testing}>
-                  {testing ? '测试中…' : '测试连接'}
-                </button>
-                <button className="btn ghost" onClick={() => { setAiKey(''); setClearAiKey(true); }} disabled={busy || !config?.ai.configured}>
-                  清除密钥
-                </button>
-              </div>
-
-              <button className="btn accent" style={{ width: '100%' }} onClick={saveAi} disabled={busy}>
-                {busy ? '处理中…' : '保存 AI 配置'}
-              </button>
-
-              <div className="field" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-                <label>数据目录</label>
-                <div className="hint">
+                <div className="hint" style={{ marginTop: 8 }}>
                   密钥和设置存在 <code>{config?.envPath ?? 'server/.env'}</code>，只留在这台电脑上。
                 </div>
               </div>
@@ -831,26 +909,24 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
           )}
           {tab === 'theme' && (
             <>
-              <div className="hint" style={{ marginBottom: 10 }}>
-                主题记在这台电脑上，不会影响别处。
+              <div className="set-sec">
+                <h3>主题</h3>
+                <div className="seg" style={{ width: '100%' }}>
+                  <button className={theme === 'dark' ? 'on' : ''} style={{ flex: 1 }} onClick={() => setTheme('dark')}>
+                    深色
+                  </button>
+                  <button className={theme === 'light' ? 'on' : ''} style={{ flex: 1 }} onClick={() => setTheme('light')}>
+                    浅色
+                  </button>
+                </div>
+                <div className="hint" style={{ marginTop: 8 }}>
+                  点了立刻生效，不用重启，只记在这台电脑上。浅色下 K 线的底色、网格、坐标轴会一起换，
+                  涨跌色和画线颜色保持不变。
+                </div>
               </div>
 
-              <div className="seg" style={{ width: '100%' }}>
-                <button className={theme === 'dark' ? 'on' : ''} style={{ flex: 1 }} onClick={() => setTheme('dark')}>
-                  深色
-                </button>
-                <button className={theme === 'light' ? 'on' : ''} style={{ flex: 1 }} onClick={() => setTheme('light')}>
-                  浅色
-                </button>
-              </div>
-
-              <div className="hint" style={{ marginTop: 10 }}>
-                点了立刻生效，不用重启。浅色下 K 线的底色、网格、坐标轴会一起换，
-                涨跌色和画线颜色保持不变。
-              </div>
-
-              <div className="field" style={{ marginTop: 18 }}>
-                <label>K 线样式</label>
+              <div className="set-sec">
+                <h3>K 线样式</h3>
                 <div className="candle-style-options">
                   {CANDLE_STYLES.map((style) => (
                     <button
@@ -864,172 +940,190 @@ export default function SettingsDialog({ config, contract = '', interval = '', o
                     </button>
                   ))}
                 </div>
-                <div className="hint">切换后图表立即更新，选择会保存在当前设备。</div>
+                <div className="hint" style={{ marginTop: 8 }}>
+                  切换后图表立即更新，选择会保存在当前设备。
+                </div>
               </div>
             </>
           )}
 
           {tab === 'backup' && (
             <>
-              <div className="hint" style={{ marginBottom: 12 }}>
+              <div className="set-note">
                 备份是一个<b>加密文件</b>：两家的密钥、策略库、AI 交易设置、画线和偏好都在里面。
                 <b>密码丢了就打不开</b>，谁也找不回来。
                 恢复会覆盖这台机器现在的配置（被覆盖的文件各留一份 <code>.bak</code>），恢复完页面会重新加载。
               </div>
 
-              <div className="field">
-                <label>导出 · 设置密码（至少 8 位）</label>
-                <input
-                  className="input" type="password" spellCheck={false}
-                  value={bkPass} onChange={(e) => setBkPass(e.target.value)}
-                  placeholder="这个密码不存进任何地方，只用来加密这个文件"
-                />
-              </div>
-              <div className="field">
-                <label>再输一次</label>
-                <input
-                  className="input" type="password" spellCheck={false}
-                  value={bkPass2} onChange={(e) => setBkPass2(e.target.value)}
-                />
-              </div>
-              <div className="row4" style={{ marginBottom: 14 }}>
-                <button className="btn" disabled={bkBusy} onClick={() => void exportBackup()}>
-                  {bkBusy ? '处理中…' : '导出并下载'}
-                </button>
-                {bkCipher && (
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(bkCipher);
-                      onToast('ok', '已复制备份文本', '没有下载目录时，把它存到别处再导入');
-                    }}
-                  >
-                    复制备份文本
+              <div className="set-sec">
+                <h3>导出</h3>
+                <div className="field">
+                  <label>设置密码（至少 8 位）</label>
+                  <input
+                    className="input" type="password" spellCheck={false}
+                    value={bkPass} onChange={(e) => setBkPass(e.target.value)}
+                    placeholder="这个密码不存进任何地方，只用来加密这个文件"
+                  />
+                </div>
+                <div className="field">
+                  <label>再输一次</label>
+                  <input
+                    className="input" type="password" spellCheck={false}
+                    value={bkPass2} onChange={(e) => setBkPass2(e.target.value)}
+                  />
+                </div>
+                <div className="set-acts">
+                  <button className="btn" disabled={bkBusy} onClick={() => void exportBackup()}>
+                    {bkBusy ? '处理中…' : '导出并下载'}
                   </button>
-                )}
+                  {bkCipher && (
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(bkCipher);
+                        onToast('ok', '已复制备份文本', '没有下载目录时，把它存到别处再导入');
+                      }}
+                    >
+                      复制备份文本
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="field">
-                <label>恢复 · 选备份文件</label>
-                <input
-                  className="input"
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    void file.text()
-                      .then((t) => setBkImportText(t))
-                      .catch(() => onToast('err', '读不了这个文件'));
-                  }}
-                />
+              <div className="set-sec">
+                <h3>恢复</h3>
+                <div className="field">
+                  <label>选备份文件</label>
+                  <input
+                    className="input"
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      void file.text()
+                        .then((t) => setBkImportText(t))
+                        .catch(() => onToast('err', '读不了这个文件'));
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label>或者把备份内容粘进来</label>
+                  <textarea
+                    className="input" rows={3} spellCheck={false}
+                    value={bkImportText} onChange={(e) => setBkImportText(e.target.value)}
+                    placeholder='{"format":"xf-rine-backup", …}'
+                  />
+                </div>
+                <div className="field">
+                  <label>这个备份的密码</label>
+                  <input
+                    className="input" type="password" spellCheck={false}
+                    value={bkImportPass} onChange={(e) => setBkImportPass(e.target.value)}
+                  />
+                </div>
+                <div className="set-acts">
+                  <button className="btn" disabled={bkBusy || !bkImportText} onClick={() => void importBackup(bkImportText)}>
+                    恢复这份备份
+                  </button>
+                </div>
               </div>
-              <div className="field">
-                <label>或者把备份内容粘进来</label>
-                <textarea
-                  className="input" rows={3} spellCheck={false}
-                  value={bkImportText} onChange={(e) => setBkImportText(e.target.value)}
-                  placeholder='{"format":"xf-rine-backup", …}'
-                />
-              </div>
-              <div className="field">
-                <label>这个备份的密码</label>
-                <input
-                  className="input" type="password" spellCheck={false}
-                  value={bkImportPass} onChange={(e) => setBkImportPass(e.target.value)}
-                />
-              </div>
-              <button className="btn" disabled={bkBusy || !bkImportText} onClick={() => void importBackup(bkImportText)}>
-                恢复这份备份
-              </button>
             </>
           )}
 
           {tab === 'feedback' && (
             <>
-              <div className="hint" style={{ marginBottom: 10 }}>
+              <div className="set-note">
                 说清楚「在做什么、看到什么、本来该是什么样」，比一句「用不了」有用得多。
                 反馈由服务端用这个信箱直接寄出，不经过任何表单服务。
               </div>
 
-              <div className="fb-mail">
-                <span>收件信箱</span>
-                <code>{fbTo || '（服务端还没配好）'}</code>
-                {fbTo && (
-                  <button className="link-btn" onClick={() => void copyText(fbTo, '信箱已复制')}>复制</button>
-                )}
-              </div>
+              <div className="set-sec">
+                <h3>发给谁</h3>
+                <div className="fb-mail">
+                  <span>收件信箱</span>
+                  <code>{fbTo || '（服务端还没配好）'}</code>
+                  {fbTo && (
+                    <button className="link-btn" onClick={() => void copyText(fbTo, '信箱已复制')}>复制</button>
+                  )}
+                </div>
 
-              <div className="fb-kinds">
-                {(Object.keys(FB_KIND_LABEL) as FeedbackKind[]).map((k) => (
-                  <button key={k} className={`fb-kind${fbKind === k ? ' on' : ''}`} onClick={() => setFbKind(k)}>
-                    {FB_KIND_LABEL[k]}
-                  </button>
-                ))}
-              </div>
-
-              <div className="field">
-                <label>标题</label>
-                <input
-                  className="input"
-                  value={fbTitle}
-                  maxLength={80}
-                  onChange={(e) => setFbTitle(e.target.value)}
-                  placeholder="一句话说清问题"
-                  spellCheck={false}
-                />
-              </div>
-
-              <div className="field">
-                <label>详细描述</label>
-                <textarea
-                  className="textarea"
-                  value={fbBody}
-                  maxLength={4000}
-                  onChange={(e) => setFbBody(e.target.value)}
-                  placeholder="做了什么操作、看到了什么、期望是什么。涉及下单的话把币种和方向也写上。"
-                  spellCheck={false}
-                />
-                <div className="fb-meta">
-                  <span>至少 5 个字</span>
-                  <span>{fbBody.length}/4000</span>
+                <div className="fb-kinds">
+                  {(Object.keys(FB_KIND_LABEL) as FeedbackKind[]).map((k) => (
+                    <button key={k} className={`fb-kind${fbKind === k ? ' on' : ''}`} onClick={() => setFbKind(k)}>
+                      {FB_KIND_LABEL[k]}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <div className="field">
-                <label>联系方式（选填）</label>
-                <input
-                  className="input"
-                  value={fbContact}
-                  maxLength={120}
-                  onChange={(e) => setFbContact(e.target.value)}
-                  placeholder="邮箱或微信，想收回信就填"
-                  spellCheck={false}
-                />
-              </div>
+              <div className="set-sec">
+                <h3>内容</h3>
+                <div className="field">
+                  <label>标题</label>
+                  <input
+                    className="input"
+                    value={fbTitle}
+                    maxLength={80}
+                    onChange={(e) => setFbTitle(e.target.value)}
+                    placeholder="一句话说清问题"
+                    spellCheck={false}
+                  />
+                </div>
 
-              <div className="fb-acts">
-                <button className="btn ghost" onClick={() => void copyText(fbTo, '信箱已复制')} disabled={!fbTo}>
-                  复制信箱
-                </button>
-                <button
-                  className="btn accent"
-                  onClick={() => void sendFeedback()}
-                  disabled={fbSending || fbTitle.trim().length < 2 || fbBody.trim().length < 5}
-                >
-                  {fbSending ? '发送中…' : '发送反馈'}
-                </button>
-              </div>
+                <div className="field">
+                  <label>详细描述</label>
+                  <textarea
+                    className="textarea"
+                    value={fbBody}
+                    maxLength={4000}
+                    onChange={(e) => setFbBody(e.target.value)}
+                    placeholder="做了什么操作、看到了什么、期望是什么。涉及下单的话把币种和方向也写上。"
+                    spellCheck={false}
+                  />
+                  <div className="fb-meta">
+                    <span>至少 5 个字</span>
+                    <span>{fbBody.length}/4000</span>
+                  </div>
+                </div>
 
-              <div className="hint" style={{ marginTop: 9 }}>
-                发送时会顺手带上当前环境（合约、周期、窗口大小、系统版本），
-                这些只用来定位问题，不会带任何密钥。
-                {!config?.feedback?.ready && ' 服务端还没配好发件信箱，这一页暂时发不出去。'}
+                <div className="field">
+                  <label>联系方式（选填）</label>
+                  <input
+                    className="input"
+                    value={fbContact}
+                    maxLength={120}
+                    onChange={(e) => setFbContact(e.target.value)}
+                    placeholder="邮箱或微信，想收回信就填"
+                    spellCheck={false}
+                  />
+                </div>
+
+                <div className="fb-acts">
+                  <button className="btn ghost" onClick={() => void copyText(fbTo, '信箱已复制')} disabled={!fbTo}>
+                    复制信箱
+                  </button>
+                  <button
+                    className="btn accent"
+                    onClick={() => void sendFeedback()}
+                    disabled={fbSending || fbTitle.trim().length < 2 || fbBody.trim().length < 5}
+                  >
+                    {fbSending ? '发送中…' : '发送反馈'}
+                  </button>
+                </div>
+
+                <div className="hint" style={{ marginTop: 9 }}>
+                  发送时会顺手带上当前环境（合约、周期、窗口大小、系统版本），
+                  这些只用来定位问题，不会带任何密钥。
+                  {!config?.feedback?.ready && ' 服务端还没配好发件信箱，这一页暂时发不出去。'}
+                </div>
               </div>
             </>
           )}
+          </div>
 
         </div>
+        {tabActions && <footer className="set-foot">{tabActions}</footer>}
       </div>
     </div>
   );

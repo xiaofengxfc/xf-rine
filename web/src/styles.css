@@ -1036,6 +1036,21 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 }
 .input:focus { border-color: var(--accent); }
 .input.sm { padding: 4px 7px; font-size: 11.5px; }
+/* 选文件：不去动原生控件的行为，只把它那个亮灰的按钮染成这页的按钮色，
+   否则深色页里会突然出现一块系统和谁都不像的浅灰 */
+.input[type='file'] { padding: 4px 5px; font-size: 11.5px; }
+.input[type='file']::file-selector-button {
+  margin-right: 9px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-3);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.input[type='file']::file-selector-button:hover { color: var(--text-0); }
 
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
@@ -1075,14 +1090,25 @@ button.x:disabled:hover { background: none; color: var(--text-2); }
 .summary dt { color: var(--text-2); }
 .summary dd { margin: 0; font-family: var(--mono); text-align: right; }
 
+/**
+ * 按钮的默认长相。
+ *
+ * 以前默认只有尺寸和字重，什么都没有：不带变体的 .btn 在深色底上就是一行粗体字，
+ * 备份页的「导出并下载」「恢复这份备份」因此看着像小标题。四个变体各写各的背景，
+ * 漏写一个就是一个看不见的按钮 —— 所以默认值就给它一块底色。
+ * （.ghost 现在与默认值同色，留着是因为「次要动作」这个语义还要能读出来。）
+ */
 .btn {
   width: 100%;
   padding: 9px 0;
   border-radius: var(--radius-sm);
+  background: var(--bg-3);
+  color: var(--text-1);
+  border: 1px solid var(--line);
   font-size: 12.5px;
   font-weight: 650;
   letter-spacing: 0.05em;
-  transition: filter 0.14s, background 0.14s;
+  transition: filter 0.14s, background 0.14s, color 0.14s;
 }
 .btn:hover { filter: brightness(1.12); }
 /* 禁用的按钮不该还给出「可以点」的反馈（提亮、滤色都收掉） */
@@ -1239,7 +1265,9 @@ button.x:disabled:hover { background: none; color: var(--text-2); }
 .arm-btn:hover { border-color: var(--bg-4); color: var(--text-0); }
 .arm-btn.on { background: var(--down-dim); border-color: rgba(255,95,109,0.45); color: var(--down); }
 
-/* 设置窗口固定外框，内容按页在内部滚动，切换选项时窗口不跟着内容变高变矮。 */
+/* 设置窗口固定外框，内容按页在内部滚动，切换选项时窗口不跟着内容变高变矮。
+   700 是「最矮的那几页也不会空出一大片」和「最长的那页不用滚太多」之间的取值：
+   再高，模拟盘/外观这种短页下面就有半屏空白；再矮，实盘页要滚。 */
 .modal-bg {
   position: fixed; inset: 0; z-index: 60;
   background: var(--scrim);
@@ -1253,7 +1281,7 @@ body:has(.modal-bg) { overflow: hidden; }
   display: flex;
   flex-direction: column;
   width: min(460px, 100%);
-  height: min(740px, calc(100dvh - 40px));
+  height: min(700px, calc(100dvh - 40px));
   min-height: 0;
   background: var(--bg-1);
   border: 1px solid var(--line);
@@ -1262,7 +1290,17 @@ body:has(.modal-bg) { overflow: hidden; }
   overflow: hidden;
 }
 .modal > header, .modal > .ex-pick, .modal > .set-tabs { flex: none; }
-.modal > .ex-pick { padding: 0 15px; }
+/* 交易所那一块：一行小标题 + 分段控件 + 一句说明。
+   它和下面的分类栏是两件事（一个选「连哪家」，一个选「看哪一页」），
+   靠这条分隔线和标题把它们分开，不然两排长得一样的横条会让人以为是两套页签。 */
+.modal > .ex-pick {
+  display: grid; gap: 6px;
+  padding: 10px 15px 11px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ex-pick-label {
+  font-size: 10px; letter-spacing: 0.08em; color: var(--text-2);
+}
 .modal header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 13px 15px; border-bottom: 1px solid var(--line-soft);
@@ -1276,6 +1314,23 @@ body:has(.modal-bg) { overflow: hidden; }
   overscroll-behavior: contain;
   overflow-anchor: none;
   scrollbar-gutter: stable;
+}
+
+/**
+ * 设置页的内容区：竖滚动条藏起来。
+ *
+ * 那根条只有 6px 宽，却是整块深色底板里最扎眼的一条线 —— 而且它在右侧，
+ * 正好压在「保存」那一侧，视觉上比内容还重。滚动本身完全照旧（滚轮、触控板、
+ * 键盘都可以），「下面还有内容」改用底部渐隐提示：滚到底就撤掉，不然最后一行永远是淡的。
+ * 只作用于设置页（.set-body），更新弹窗那颗仍留着自己的滚动条。
+ */
+.set-body {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+.set-body::-webkit-scrollbar { width: 0; height: 0; }
+.set-body.more {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent 100%);
 }
 
 /* 实盘页的出口 IP：和旁边的密钥输入框同一套排法，不另起一种卡片 */
@@ -1331,6 +1386,73 @@ body:has(.modal-bg) { overflow: hidden; }
   background: var(--accent);
 }
 .modal footer { padding: 0 15px 15px; display: grid; gap: 8px; }
+
+/* ---- 设置页的分组、状态与底部动作条 ----
+
+   一页里字段一多，光靠 .field 那 9px 的间距分不出「这一段在讲什么」：
+   密钥是密钥、开关是开关、说明是说明，得有三层能看出来的层次。
+   所以给三件东西：
+     .set-sec    一段（标题 + 上分隔线）
+     .set-note   说明框：长句子装进框里，别和控件抢注意力
+     .set-status 状态行：小圆点 + 结论，不装成输入框
+*/
+.set-sec { display: block; }
+.set-sec + .set-sec {
+  margin-top: 13px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line-soft);
+}
+.set-sec > h3 {
+  margin: 0 0 8px;
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--text-2);
+}
+
+.set-note {
+  margin-top: 11px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-left: 2px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  font-size: 10.5px; line-height: 1.7; color: var(--text-2);
+}
+.set-note b { color: var(--text-1); font-weight: 600; }
+.set-note code { font-family: var(--mono); color: var(--text-1); }
+.set-note .hint { margin-top: 5px; }
+
+.set-status-row { margin-bottom: 9px; }
+.set-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--text-1);
+}
+.set-status > i {
+  flex: none;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--text-2);
+}
+.set-status.on > i { background: var(--up); }
+.set-status-hint { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); }
+
+/* 一段里的动作（导出 / 恢复这种跟着分段走的按钮）：按内容宽度排，不拉满整行 */
+.set-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.set-acts .btn { width: auto; min-width: 118px; padding: 8px 16px; }
+
+/**
+ * 底部动作条。
+ *
+ * 密钥页和 AI 页的内容会长到要滚，主按钮要是跟着内容走，就得先滚到底才知道有「保存」。
+ * 钉在窗口底部之后，上面那半屏空白也不再是「一块没用的底板」—— 它成了动作条的留白。
+ */
+.modal footer.set-foot {
+  flex: none;
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 10px 15px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-1);
+}
+.modal footer.set-foot .btn { width: auto; min-width: 132px; padding: 8px 16px; }
 
 /* ---- 自动更新弹窗 ----
    沿用设置窗口的外框，只是更宽、按内容定高：更新说明长短差得多，
