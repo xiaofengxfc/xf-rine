@@ -78,8 +78,17 @@ function valueOf(flag) {
   return i >= 0 ? args[i + 1] : '';
 }
 
-/** 找 Python：Windows 上是 python，其他平台通常是 python3 */
+/** 找 Python：优先 sidecar/.venv，其次 PATH 上的 python / python3 */
 function findPython() {
+  /**
+   * 先看 sidecar/.venv：那是 README 里让开发态用的解释器，依赖也装在那里面。
+   * 直接用 PATH 上的 python 会撞见「装了 python 但没装 numpy」的机器，
+   * 那样这一项要么假跳过、要么报一句看不懂的 ModuleNotFoundError。
+   */
+  const venv = process.platform === 'win32'
+    ? join(ROOT, 'sidecar', '.venv', 'Scripts', 'python.exe')
+    : join(ROOT, 'sidecar', '.venv', 'bin', 'python');
+  if (existsSync(venv)) return venv;
   for (const cmd of ['python3', 'python']) {
     const probe = spawnSync(cmd, ['--version'], { encoding: 'utf8' });
     if (!probe.error && probe.status === 0) return cmd;

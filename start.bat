@@ -61,6 +61,19 @@ if not defined DEPS_OK (
   )
 )
 
+rem ---- sidecar（研究台的关键位引擎）----
+rem 没建 venv 时服务端会退回 PATH 里的 python，一 import numpy 就崩，
+rem 日志里只剩一句 ModuleNotFoundError，看不出是环境没装。这里提前说清楚；
+rem 但不拦着启动 —— 看图、下单、方向状态条都不依赖它。
+if not exist "sidecar\.venv\Scripts\python.exe" (
+  echo [提示] 没找到 sidecar\.venv，研究台（关键位引擎）会起不来。
+  echo        建法见 README「启动」一节：python -m venv sidecar\.venv
+  echo        然后 sidecar\.venv\Scripts\pip install -r sidecar\requirements.txt
+  echo        这次照常启动，只是研究台那几页用不了。
+) else if not exist "sidecar\.venv\Lib\site-packages\numpy" (
+  echo [提示] sidecar\.venv 在，但依赖没装全（缺 numpy），研究台会起不来。
+  echo        补装：sidecar\.venv\Scripts\pip install -r sidecar\requirements.txt
+)
 if /i "%~1"=="prod" goto :prod
 
 rem ======================= 开发模式 =======================
@@ -71,7 +84,7 @@ for %%P in (8787 5273) do (
 if defined BUSY (
   echo [X] 端口 !BUSY! 已经被占用，先关掉占用它的进程：
   echo     查看占用：netstat -ano ^| findstr ":!BUSY! "
-  echo     占了 8787 的如果是装好的「巡风」桌面版，先退出它，或者直接用它。
+  echo     如果占它的是装好的「巡风」桌面版（默认就占 8787），先退出它，或者直接用桌面版。
   pause
   exit /b 1
 )
@@ -106,7 +119,7 @@ netstat -ano | findstr ":8787 " | findstr "LISTENING" >nul && set "BUSY=1"
 if defined BUSY (
   echo [X] 端口 8787 已经被占用，先关掉占用它的进程：
   echo     查看占用：netstat -ano ^| findstr ":8787 "
-  echo     占了 8787 的如果是装好的「巡风」桌面版，先退出它，或者直接用它。
+  echo     如果占它的是装好的「巡风」桌面版（默认就占 8787），先退出它，或者直接用桌面版。
   pause
   exit /b 1
 )
