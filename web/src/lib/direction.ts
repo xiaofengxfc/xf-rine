@@ -409,6 +409,32 @@ export function latestReading(series: DirectionSeries): DirectionReading | null 
   return readingAt(series, series.bars.length - 1);
 }
 
+export type FlipKind = 'up' | 'down' | 'end';
+
+/** 一个状态变化点：第 index 根变成了 kind 说的状态 */
+export interface FlipPoint {
+  index: number;
+  time: number;
+  kind: FlipKind;
+}
+
+/**
+ * 状态变化点，画图上的标记用。
+ *
+ * 只认「与上一根不同」：震荡→趋势、趋势→震荡、趋势→反向。
+ * 第一根不算（它没有「上一根」，不是变化）。直接多↔空的翻转在迟滞之后很罕见，
+ * 但这里照常输出 —— 它是真实发生的状态变化，只是不值得单列一种标记。
+ */
+export function flipPoints(series: DirectionSeries): FlipPoint[] {
+  const out: FlipPoint[] = [];
+  for (let i = 1; i < series.state.length; i += 1) {
+    const next = series.state[i]!;
+    if (next === series.state[i - 1]) continue;
+    out.push({ index: i, time: series.bars[i]!.time, kind: next === 1 ? 'up' : next === 2 ? 'down' : 'end' });
+  }
+  return out;
+}
+
 export function stateLabel(state: DirectionState): string {
   return state === 'up' ? '上涨趋势' : state === 'down' ? '下跌趋势' : '震荡';
 }

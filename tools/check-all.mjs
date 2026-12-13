@@ -57,6 +57,7 @@ const CHECKS = [
   { group: 'web', name: 'viewport', file: 'web/scripts/check-viewport.ts' },
   { group: 'web', name: 'liquidation', file: 'web/scripts/check-liquidation.ts' },
   { group: 'web', name: 'direction', file: 'web/scripts/check-direction.ts' },
+  { group: 'web', name: 'direction-harness', file: 'web/scripts/check-direction-harness.ts', timeoutMs: 120_000 },
 
   // ---- sidecar：HTTP 契约，pipeline 被打了桩，不需要 numpy ----
   { group: 'sidecar', name: 'http-api', file: 'sidecar/scripts/check_http_api.py', lang: 'python' },

@@ -38,24 +38,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Bar } from '../src/lib/api.ts';
 import {
-  ADX_PERIOD, ATR_PERIOD, EMA_FAST, ER_WINDOW, SCORE_SMOOTH, SLOPE_LOOKBACK,
+  ADX_PERIOD, ATR_PERIOD, SCORE_SMOOTH,
   atrSeries, scoreSeries, smoothScore, stateSeries,
 } from '../src/lib/direction.ts';
+import {
+  EDGE_CLAMP, FDR, HORIZONS, MIN_EXCESS, MIN_SAMPLES, PRIMARY, TIER2_Q, TIER3_Q, WARMUP,
+  feedCells, newBase, newCell, rowsOf, tierOf, windows,
+  type Base, type Cell, type Market, type Row,
+} from './direction-eval.ts';
+import { fetchGate, normalize } from './direction-data.ts';
 
-// ---------- 口径常量（和 direction.ts 是同一套，改一处必须两处一起改） ----------
-const HORIZONS = [1, 3, 5] as const;
-const PRIMARY = 3;
-const MIN_SAMPLES = 100;
-const MIN_EXCESS = 0.02;
-const FDR = 0.1;
-const TIER3_Q = 0.01;
-const TIER2_Q = 0.05;
 /** 上/下各占多少根，其余是震荡。0.29 → 上涨 29% / 下跌 29% / 震荡 42% */
 const TREND_SHARE = 0.29;
-/** 单笔收益的夹子，防止一根插针把均值拉爆 */
-const EDGE_CLAMP = 10;
-/** WARMUP：均线、ADX、效率比都要往回看，前这么多根不出信号 */
-const WARMUP = Math.max(EMA_FAST, ADX_PERIOD, ER_WINDOW) + SLOPE_LOOKBACK;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -98,60 +92,6 @@ function parseArgs(argv: string[]): Options {
     else throw new Error('不认识的参数：' + a);
   }
   return opt;
-}
-
-// ---------- 取数（Gate 对象、Binance 数组、本脚本缓存三种形状都认） ----------
-type RawGate = { t: number; o: string; h: string; l: string; c: string; v: number | string };
-
-function normalize(raw: unknown): Bar[] {
-  const out: Bar[] = [];
-  for (const r of raw as unknown[]) {
-    if (Array.isArray(r)) {
-      if (r.length < 5) continue;
-      out.push({
-        time: Math.floor(Number(r[0]) / 1000),
-        open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]),
-        volume: Number(r[5] ?? 0),
-      });
-      continue;
-    }
-    const c = r as RawGate & { open?: number; time?: number };
-    if (!c || (c.o === undefined && c.open === undefined)) continue;
-    out.push(c.o !== undefined
-      ? { time: Number(c.t), open: Number(c.o), high: Number(c.h), low: Number(c.l), close: Number(c.c), volume: Number(c.v ?? 0) }
-      : { time: Number(c.time), open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close), volume: Number(c.volume ?? 0) });
-  }
-  out.sort((a, b) => a.time - b.time);
-  return out.filter((b, i) => i === 0 || b.time !== out[i - 1]!.time);
-}
-
-async function fetchGate(contract: string, interval: string, want: number): Promise<Bar[]> {
-  let bars: Bar[] = [];
-  let guard = 0;
-  while (bars.length < want && guard < 8) {
-    guard += 1;
-    const oldest = bars[0]?.time;
-    const url = 'https://api.gateio.ws/api/v4/futures/usdt/candlesticks'
-      + '?contract=' + encodeURIComponent(contract) + '&interval=' + interval + '&limit=2000'
-      + (oldest ? '&to=' + oldest : '');
-    let ok = false;
-    for (let attempt = 0; attempt < 3 && !ok; attempt += 1) {
-      try {
-        const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const page = normalize(await res.json());
-        if (page.length === 0) { ok = true; break; }
-        const seen = new Set(bars.map((b) => b.time));
-        bars = [...page.filter((b) => !seen.has(b.time)), ...bars].sort((a, b) => a.time - b.time);
-        ok = true;
-      } catch (err) {
-        if (attempt === 2) throw err;
-        await new Promise((r) => setTimeout(r, 400));
-      }
-    }
-    if (!ok) break;
-  }
-  return bars.slice(-want);
 }
 
 interface Series { contract: string; interval: string; bars: Bar[] }
@@ -205,40 +145,6 @@ function calibrate(values: number[]): Calibration {
   return { trend, bands: [trend, b2, b3] };
 }
 
-// ---------- 计数 ----------
-interface Cell {
-  n: number;
-  decided: number[];
-  wins: number[];
-  edges: number[];
-  dir: 1 | -1;
-}
-const newCell = (dir: 1 | -1): Cell => ({
-  n: 0,
-  decided: HORIZONS.map(() => 0),
-  wins: HORIZONS.map(() => 0),
-  edges: HORIZONS.map(() => 0),
-  dir,
-});
-
-interface Base {
-  longWins: number[]; longDecided: number[];
-  shortWins: number[]; shortDecided: number[];
-}
-const newBase = (): Base => ({
-  longWins: HORIZONS.map(() => 0), longDecided: HORIZONS.map(() => 0),
-  shortWins: HORIZONS.map(() => 0), shortDecided: HORIZONS.map(() => 0),
-});
-
-interface Market {
-  s: Series;
-  score: Float32Array;
-  state: Uint8Array;
-  strength: Uint8Array;
-  atr: Float64Array;
-  closes: Float64Array;
-}
-
 /**
  * 把一段 K 线算成「逐根状态」。
  *
@@ -255,149 +161,6 @@ function prepare(s: Series, cal: Calibration, score: Float32Array): Market {
   return { s, score, state, strength, atr, closes };
 }
 
-/**
- * 把 [from, to) 这一段喂进计数里。horizonEnd 是收益允许看到的最远下标 ——
- * 训练段必须传训练段末尾，否则边界那几根会用测试段的价格算收益，那就算偷看未来。
- */
-function feedCells(
-  cells: Map<string, Cell>,
-  base: Base,
-  m: Market,
-  from: number,
-  to: number,
-  horizonEnd: number,
-): void {
-  const n = m.s.bars.length;
-  const hi = Math.min(to, n);
-  const limit = Math.min(horizonEnd, n);
-  const maxH = HORIZONS[HORIZONS.length - 1]!;
-  const lo = Math.max(WARMUP, from);
-
-  for (let i = lo; i < hi; i += 1) {
-    if (i + maxH >= limit) break;
-    const close = m.closes[i]!;
-    if (!(close > 0)) continue;
-    const atrPct = m.atr[i]! / close;
-
-    // 基准：这一段里每一根都算「随便做多 / 随便做空」各自对不对
-    for (let k = 0; k < HORIZONS.length; k += 1) {
-      const h = HORIZONS[k]!;
-      const r = (m.closes[i + h]! - close) / close;
-      if (r > 0) { base.longWins[k] += 1; base.longDecided[k] += 1; base.shortDecided[k] += 1; }
-      else if (r < 0) { base.shortWins[k] += 1; base.longDecided[k] += 1; base.shortDecided[k] += 1; }
-    }
-
-    const st = m.state[i]!;
-    if (st === 0) continue;
-    const w = m.strength[i]!;
-    const dir: 1 | -1 = st === 1 ? 1 : -1;
-    const keys = [st === 1 ? 'up' : 'down', (st === 1 ? 'up' : 'down') + '-' + w];
-    for (const key of keys) {
-      let cell = cells.get(key);
-      if (!cell) { cell = newCell(dir); cells.set(key, cell); }
-      cell.n += 1;
-      for (let k = 0; k < HORIZONS.length; k += 1) {
-        const h = HORIZONS[k]!;
-        const signed = (dir * (m.closes[i + h]! - close)) / close;
-        if (signed === 0) continue;
-        cell.decided[k]! += 1;
-        if (signed > 0) cell.wins[k]! += 1;
-        if (atrPct > 0) {
-          const atrUnits = signed / atrPct;
-          cell.edges[k]! += Math.max(-EDGE_CLAMP, Math.min(EDGE_CLAMP, atrUnits));
-        }
-      }
-    }
-  }
-}
-
-// ---------- 统计 ----------
-function erf(x: number): number {
-  const sign = x < 0 ? -1 : 1;
-  const ax = Math.abs(x);
-  const t = 1 / (1 + 0.3275911 * ax);
-  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
-  return sign * y;
-}
-const pRight = (z: number): number => 0.5 * (1 - erf(z / Math.SQRT2));
-
-interface Row {
-  key: string;
-  cell: Cell;
-  win: number;
-  base: number;
-  excess: number;
-  z: number;
-  p: number;
-  q: number;
-  edgeAtr: number;
-  winByHorizon: number[];
-}
-
-const baseOf = (base: Base, dir: 1 | -1): number[] =>
-  HORIZONS.map((_, k) => {
-    const d = dir === 1 ? base.longDecided[k]! : base.shortDecided[k]!;
-    const w = dir === 1 ? base.longWins[k]! : base.shortWins[k]!;
-    return d > 0 ? w / d : NaN;
-  });
-
-function rowsOf(cells: Map<string, Cell>, base: Base, applyFdr = true): Row[] {
-  const primaryIdx = HORIZONS.indexOf(PRIMARY);
-  const longs = baseOf(base, 1);
-  const shorts = baseOf(base, -1);
-  const rows: Row[] = [];
-  for (const [key, cell] of cells) {
-    const b = (cell.dir === 1 ? longs : shorts)[primaryIdx]!;
-    if (!Number.isFinite(b)) continue;
-    const decided = cell.decided[primaryIdx]!;
-    const win = decided > 0 ? cell.wins[primaryIdx]! / decided : 0;
-    const z = decided > 0 && b > 0 && b < 1 ? (win - b) / Math.sqrt((b * (1 - b)) / decided) : 0;
-    rows.push({
-      key, cell, win, base: b,
-      excess: win - b,
-      z,
-      p: pRight(z),
-      q: 1,
-      edgeAtr: cell.decided[primaryIdx]! > 0 ? cell.edges[primaryIdx]! / cell.decided[primaryIdx]! : 0,
-      winByHorizon: HORIZONS.map((_, k) => (cell.decided[k]! > 0 ? cell.wins[k]! / cell.decided[k]! : 0)),
-    });
-  }
-  if (applyFdr && rows.length > 0) {
-    const byP = [...rows].sort((a, b) => a.p - b.p);
-    const m = byP.length;
-    let running = 1;
-    for (let i = byP.length - 1; i >= 0; i -= 1) {
-      const r = byP[i]!;
-      running = Math.min(running, (r.p * m) / (i + 1));
-      r.q = running;
-    }
-  }
-  return rows;
-}
-
-function tierOf(row: Row): 0 | 1 | 2 | 3 {
-  if (row.cell.n < MIN_SAMPLES || row.excess < MIN_EXCESS) return 0;
-  if (row.q <= TIER3_Q) return 3;
-  if (row.q <= TIER2_Q) return 2;
-  if (row.q <= FDR) return 1;
-  return 0;
-}
-
-interface Window { trainEnd: number; testEnd: number }
-
-function windows(n: number, folds: number): Window[] {
-  const list: Window[] = [];
-  const first = Math.floor(n / 2);
-  const step = Math.floor((n - first) / folds);
-  if (step < 100) return [];
-  for (let f = 0; f < folds; f += 1) {
-    const trainEnd = first + step * f;
-    const testEnd = Math.min(n, trainEnd + step);
-    if (testEnd - trainEnd < 50) continue;
-    list.push({ trainEnd, testEnd });
-  }
-  return list;
-}
 
 // ---------- 主流程 ----------
 async function main(): Promise<void> {

@@ -15,7 +15,7 @@
  */
 import {
   ADX_PERIOD, ATR_PERIOD, ER_WINDOW, EXIT_RATIO, SCORE_SMOOTH, ZONE_WINDOW,
-  buildDirection, classify, calibrationOf, factorChips, latestReading, readingAt, reasonOf,
+  buildDirection, classify, calibrationOf, factorChips, flipPoints, latestReading, readingAt, reasonOf,
   scoreSeries, smoothScore, stateLabel, stateOf,
 } from '../src/lib/direction.ts';
 import { DIRECTION_CALIBRATION, DIRECTION_SAMPLE, DIRECTION_STATS } from '../src/lib/directionStats.ts';
@@ -228,7 +228,34 @@ function near(name: string, got: number, want: number, eps = 1e-9): void {
     `${Array.from(a1)} vs ${Array.from(a2)}`);
 }
 
-// ---- 6. 统计表自洽 ----
+// ---- 5c. 翻转点（图上标记用的那一列）----
+{
+  const series = buildDirection(noisy(600, 100, 0.12), '1h');
+  const flips = flipPoints(series);
+
+  let transitions = 0;
+  for (let i = 1; i < series.state.length; i += 1) if (series.state[i] !== series.state[i - 1]) transitions += 1;
+  ok('翻转点数量等于状态转移次数', flips.length === transitions, `${flips.length} vs ${transitions}`);
+
+  const wrong = flips.find((f) => {
+    const next = series.state[f.index]!;
+    const want = next === 1 ? 'up' : next === 2 ? 'down' : 'end';
+    return f.kind !== want || series.bars[f.index]!.time !== f.time;
+  });
+  ok('翻转点的种类与时间都对得上那一根', !wrong,
+    wrong ? `第 ${wrong.index} 根：${wrong.kind}` : '');
+
+  // 相邻两根不同才算；第 0 根不是「变化」
+  ok('第一根不算翻转', !flips.some((f) => f.index === 0));
+  ok('翻转点按时间升序且不重复', flips.every((f, i) => i === 0 || f.index > flips[i - 1]!.index));
+
+  // 单边行情：开头在震荡（历史还没攒够），越过门槛进上涨 —— 只该有这一个标记
+  const rampFlips = flipPoints(buildDirection(ramp(200, 100, 0.5), '1h'));
+  ok('单边行情只在开头标一次「进入上涨」',
+    rampFlips.length === 1 && rampFlips[0]!.kind === 'up',
+    JSON.stringify(rampFlips.map((f) => f.kind)));
+}
+
 {
   const sample = DIRECTION_SAMPLE;
   const measured = sample.source !== 'placeholder';

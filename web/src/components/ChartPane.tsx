@@ -10,7 +10,10 @@ import {
   CrosshairMode,
   LineStyle,
   TickMarkType,
+  createSeriesMarkers,
   type IChartApi,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
   type Time,
   type IPriceLine,
   type ISeriesApi,
@@ -39,7 +42,7 @@ import { chartColors, getTheme, useTheme, type ChartColors } from '../lib/theme.
 import { useCandleStyle } from '../lib/chartStyle.ts';
 import { useChartPriceLines } from '../hooks/useChartPriceLines.ts';
 import {
-  buildDirection, latestReading, readingAt, stateLabel, statOf,
+  buildDirection, flipPoints, latestReading, readingAt, stateLabel, statOf,
   type DirectionReading, type DirectionSeries,
 } from '../lib/direction.ts';
 import { hitTestTap } from '../lib/chartTap.ts';
@@ -328,6 +331,19 @@ export default function ChartPane({
   const lineRef = useRef<ISeriesApi<'Line'> | null>(null);
   const volRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const dmRef = useRef<DrawingManager | null>(null);
+  /**
+   * 方向翻转点的标记，三条序列各挂一套。
+   *
+   * 库不会画「隐藏序列」上的标记：只挂 K 线一套的话，切到折线画法（成交稀疏的合约
+   * 会自动切过去）标记就全没了。所以三条各挂一套，只往当前可见的那条上放。
+   */
+  const markersRef = useRef<{
+    price: ISeriesMarkersPluginApi<Time>;
+    bar: ISeriesMarkersPluginApi<Time>;
+    line: ISeriesMarkersPluginApi<Time>;
+  } | null>(null);
+  /** 上一次真正写进图表的标记签名：视口没动、状态没变就不重设 */
+  const markerSigRef = useRef('');
   const levelLinesRef = useRef<IPriceLine[]>([]);
 
   const barsRef = useRef<Bar[]>(bars);
@@ -546,6 +562,14 @@ export default function ChartPane({
   /** 最新那一根的状态：底部那条带子说的是「现在」，不是十字线停的那一根 */
   const directionNow = useMemo(() => (direction ? latestReading(direction) : null), [direction]);
   const directionStat = directionNow ? statOf(directionNow.state, directionNow.strength) : null;
+  /**
+   * 状态翻转点。
+   *
+   * 只取「状态变了」的那几根：震荡→趋势、趋势→震荡。直接多↔空的翻转在迟滞之后
+   * 几乎不存在（约 1.3 次/千根），所以不用单独一种标记。
+   * 数量级：进入趋势约 30 次/千根，一屏 100 根大约 3 个，不会糊。
+   */
+  const flips = useMemo(() => (direction ? flipPoints(direction) : []), [direction]);
   /**
    * 点按要用的那一列时间。
    *
@@ -987,6 +1011,17 @@ export default function ChartPane({
       return snapOut;
     };
 
+    /**
+     * 方向翻转点的标记。三条序列各挂一套，换币种/换周期整张图重建时一起重建。
+     * autoScale 关掉：标记贴着影线画，不该把价格轴撑开 —— 否则出现一个标记，
+     * 整张图就往下缩一下，看着像画面自己跳了。
+     */
+    const markers = {
+      price: createSeriesMarkers(price, [], { autoScale: false }),
+      bar: createSeriesMarkers(bar, [], { autoScale: false }),
+      line: createSeriesMarkers(line, [], { autoScale: false }),
+    };
+
     const dm = new DrawingManager(chart, price, {
       magnet: 'weak',
       dragToPlace: false,
@@ -1225,6 +1260,9 @@ export default function ChartPane({
     lineRef.current = line;
     volRef.current = vol;
     dmRef.current = dm;
+    markersRef.current = markers;
+    // 新图还没有标记：签名作废，让下面那条 effect 重新挂一遍
+    markerSigRef.current = '';
 
     return () => {
       for (const u of unsubs) u();
@@ -1253,6 +1291,10 @@ export default function ChartPane({
        */
       setPinned(null);
       setLegend(null);
+      markers.price.detach();
+      markers.bar.detach();
+      markers.line.detach();
+      markersRef.current = null;
       dm.destroy();
       chart.remove();
       chartRef.current = null;
@@ -1885,6 +1927,65 @@ export default function ChartPane({
     // paintEpoch：缩放换了档，平价线要按新当量重画一遍
   }, [bars, resetKey, storageKey, theme, paintEpoch]);
 
+  /**
+   * 翻转点标记。
+   *
+   * 只画视口里（左右各多留半屏）的那几个：全量 20k 根有一千多个，一次全挂上去
+   * 又慢又糊。拖到哪儿补到哪儿，panning 时用 rAF 合帧，不会每个像素重建一次。
+   *
+   * 形状和颜色说明「状态变成了什么」，不是「该买还是该卖」：
+   * 进入上涨 → 下方绿色上箭头；进入下跌 → 上方红色下箭头；退回震荡 → 灰色小点。
+   */
+  useEffect(() => {
+    const chart = chartRef.current;
+    const plugins = markersRef.current;
+    if (!chart || !plugins) return;
+    const c = chartColors(theme);
+    const target = candleStyle === 'american' ? plugins.bar : drawMode === 'line' ? plugins.line : plugins.price;
+    const tag = target === plugins.bar ? 'b' : target === plugins.line ? 'l' : 'p';
+
+    const apply = () => {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      const span = range ? Math.max(40, (range.to - range.from) * 0.5) : 300;
+      const from = range ? range.from - span : 0;
+      const lastIndex = flips.length ? flips[flips.length - 1]!.index : 0;
+      const to = range ? range.to + span : lastIndex;
+      const list: SeriesMarker<Time>[] = [];
+      for (const f of flips) {
+        if (f.index < from) continue;
+        if (f.index > to) break;
+        list.push({
+          time: f.time as UTCTimestamp,
+          // 进趋势的箭头贴着 K 线那一侧放，退回震荡的小点放上方，两种不会互相压住
+          position: f.kind === 'up' ? 'belowBar' : 'aboveBar',
+          shape: f.kind === 'end' ? 'circle' : f.kind === 'up' ? 'arrowUp' : 'arrowDown',
+          color: f.kind === 'up' ? c.up : f.kind === 'down' ? c.down : c.flat,
+          // 1.0 在 120 根一屏的密度下太淡、看不见；1.6 清楚但不压 K 线（和真实库截过图对过）
+          size: f.kind === 'end' ? 0.8 : 1.6,
+        });
+      }
+      const sig = [theme, storageKey, tag, flips.length, Math.round(from), Math.round(to), list.length].join('|');
+      if (sig === markerSigRef.current) return;
+      markerSigRef.current = sig;
+      // 另外两套清空：切画法时不能留下上一次的标记
+      for (const p of [plugins.price, plugins.bar, plugins.line]) if (p !== target) p.setMarkers([]);
+      target.setMarkers(list);
+    };
+
+    apply();
+    const ts = chart.timeScale();
+    let raf = 0;
+    const onChange = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; apply(); });
+    };
+    ts.subscribeVisibleLogicalRangeChange(onChange);
+    return () => {
+      ts.unsubscribeVisibleLogicalRangeChange(onChange);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [flips, theme, storageKey, drawMode, candleStyle]);
+
   // ---- 视口记忆；往回拖到底时向上要一页更早的 K 线 ----
   useEffect(() => {
     const chart = chartRef.current;
@@ -2126,8 +2227,8 @@ export default function ChartPane({
         <button
           className={`tool-btn ${showDirection ? 'on' : ''}`}
           title={showDirection
-            ? '正在显示行情方向：图下那条带子给当前状态、各项依据和这一档的实测。点图上任意一根，读数角标会给出那一根当时的状态'
-            : '显示行情方向状态条（上涨趋势 / 下跌趋势 / 震荡 + 强弱），数据不足时底部不出带子'}
+            ? '正在显示行情方向：图下那条带子给当前状态、各项依据和这一档的实测；图上三角标出状态变化的那一根 —— 绿↑ 进入上涨、红↓ 进入下跌、灰点退回震荡。点任意一根看它当时的读数'
+            : '显示行情方向：状态条 + 图上的翻转点标记（进入趋势画箭头，退回震荡画小点）'}
           onClick={() => pickDirection(!showDirection)}
         >
           方向
@@ -2222,7 +2323,7 @@ export default function ChartPane({
                     return stat
                       ? <span className="badge-stat">
                           这一档实测 {Math.round(stat.win * 100)}% · 基准 {Math.round(stat.base * 100)}%
-                          {stat.tier > 0 ? '' : ' · 未过校正'}
+                          {stat.excess < 0 ? ' · 比基准低' : stat.tier > 0 ? ' · 高于基准' : ' · 差异不显著'}
                         </span>
                       : <span className="badge-stat">这一档暂无实测</span>;
                   })()}

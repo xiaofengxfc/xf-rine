@@ -42,7 +42,12 @@ export default function DirectionStrip({ reading, interval, stat }: Props) {
     // 震荡没有方向可测：统计表里只有「看涨 / 看跌」的格子，这里不编一个数字出来
     if (reading.state === 'range') return '震荡不分方向 · 不参与方向统计';
     if (!stat) return '这一档暂无实测样本';
-    const verdict = stat.tier > 0 ? '过 BH 校正' : '未过 BH 校正';
+    /*
+     * 原来这里写「未过 BH 校正」，被读成「没测」—— 其实测了，只是这点差距被
+     * 多重检验校正压掉了。所以按结论说话：比基准低 / 差异不显著 / 高于基准。
+     * 校正方法留在 title 里，给想知道口径的人。
+     */
+    const verdict = stat.excess < 0 ? '比基准低' : stat.tier > 0 ? '高于基准' : '差异不显著';
     return '实测 ' + sample.primaryHorizon + ' 根走对 ' + Math.round(stat.win * 100) + '%'
       + ' · 同向基准 ' + Math.round(stat.base * 100) + '%'
       + ' · ' + signed(stat.excess * 100) + 'pp · n=' + stat.n + ' · ' + verdict;
@@ -75,9 +80,11 @@ export default function DirectionStrip({ reading, interval, stat }: Props) {
         className={'dir-stat' + (stat && stat.tier > 0 ? ' edge' : '')}
         title={measured
           ? '样本 ' + sample.symbols.join('/') + ' × ' + sample.intervals.join('/')
-            + '，' + sample.from + ' ~ ' + sample.to + ' UTC，' + sample.folds + ' 折折外结果。'
-            + '这里比的是「这一档出现之后」和「随便挑一根、按同方向做」的差距，'
-            + '不高于基准就说明这个状态本身没有方向信息。'
+            + '，' + sample.from + ' ~ ' + sample.to + ' UTC，' + sample.folds + ' 折折外结果。\n'
+            + 'n 是这一档在折外测试段里出现的根数（选参数时没见过的那部分数据）。\n'
+            + '比的是「这一档出现之后」和「随便挑一根、按同方向做」，差值为负就是还没随机准。\n'
+            + '八个格子是一起比的，用 Benjamini-Hochberg 控制误报率 —— 所以「差异不显著」'
+            + '不等于没测，而是这点差距可能只是运气。'
           : '还没跑统计脚本'}
       >
         {statLine}
