@@ -5,7 +5,10 @@
  * 跑同一份代码 —— 两套实现各测各的，测出来的「没问题」不能算数。
  */
 import type { Bar } from '../src/lib/api.ts';
-import { ADX_PERIOD, EMA_FAST, ER_WINDOW, SLOPE_LOOKBACK } from '../src/lib/direction.ts';
+import {
+  ADX_PERIOD, ATR_PERIOD, EMA_FAST, ER_WINDOW, SLOPE_LOOKBACK,
+  atrSeries, scoreSeries, smoothScore, stateOf,
+} from '../src/lib/direction.ts';
 
 /** 均线、ADX、效率比都要往回看，前这么多根不出信号（feedCells 跳过它们） */
 export const WARMUP = Math.max(EMA_FAST, ADX_PERIOD, ER_WINDOW) + SLOPE_LOOKBACK;
@@ -19,7 +22,31 @@ export const TIER3_Q = 0.01;
 export const TIER2_Q = 0.05;
 /** 单笔收益的夹子，防止一根插针把均值拉爆 */
 export const EDGE_CLAMP = 10;
-/** WARMUP：均线、ADX、效率比都要往回看，前这么多根不出信号 */
+/** 上/下各占多少根，其余是震荡。0.29 → 上涨 29% / 下跌 29% / 震荡 42% */
+export const TREND_SHARE = 0.29;
+
+// ---------- 标定 ----------
+const quantile = (sorted: number[], p: number): number =>
+  sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(p * sorted.length)))]!;
+
+export interface Calibration { trend: number; bands: [number, number, number] }
+
+/**
+ * 按 |score| 的分位切状态边界。
+ *
+ * 目标分布：上涨占 TREND_SHARE、下跌占 TREND_SHARE，剩下的是震荡。所以趋势门槛取
+ * |score| 的 (1 − 2×TREND_SHARE) 分位。强度 1/2/3 再把「有趋势的那一半」等分。
+ * 这是**分布标定**，不是挑出来的最优阈值 —— 挑阈值就是又一轮既选又验。
+ */
+export function calibrate(values: number[]): Calibration {
+  const abs = values.map(Math.abs).filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (abs.length < 100) return { trend: 0.2, bands: [0.2, 0.35, 0.55] };
+  const trend = Math.max(1e-6, quantile(abs, 1 - 2 * TREND_SHARE));
+  const active = abs.filter((v) => v >= trend);
+  const b2 = Math.max(trend, quantile(active, 1 / 3));
+  const b3 = Math.max(b2, quantile(active, 2 / 3));
+  return { trend, bands: [trend, b2, b3] };
+}
 
 // ---------- 计数 ----------
 export interface Cell {
@@ -46,6 +73,8 @@ export const newBase = (): Base => ({
   shortWins: HORIZONS.map(() => 0), shortDecided: HORIZONS.map(() => 0),
 });
 
+export interface Series { contract: string; interval: string; bars: Bar[] }
+
 export interface Market {
   s: Series;
   score: Float32Array;
@@ -53,6 +82,25 @@ export interface Market {
   strength: Uint8Array;
   atr: Float64Array;
   closes: Float64Array;
+}
+
+/**
+ * 把一段 K 线算成「逐根状态」。
+ *
+ * 和界面同一个入口：scoreSeries → smoothScore → stateOf。
+ * 之前统计脚本先把平滑后的分传进 stateSeries，而 stateSeries 里又会平滑一次，
+ * 结果是统计表用的是双重平滑后的状态、界面用的是单次 —— 表里的数和界面上的状态对不上。
+ * 这里只平滑一次，两边就一致了。
+ */
+export function prepareMarket(s: Series, cal: Calibration): Market {
+  const raw = scoreSeries(s.bars).score;
+  const sm = smoothScore(raw);
+  const { state, strength } = stateOf(sm, cal);
+  const atr = atrSeries(s.bars, ATR_PERIOD);
+  const n = s.bars.length;
+  const closes = new Float64Array(n);
+  for (let i = 0; i < n; i += 1) closes[i] = s.bars[i]!.close;
+  return { s, score: sm, state, strength, atr, closes };
 }
 
 /**

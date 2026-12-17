@@ -62,14 +62,14 @@ export const DIRECTION_CALIBRATION: Record<string, DirectionCalibration> = {
 /** 口径 key（默认 all = 所有周期合并）→ 状态-强度 → 统计。键形如 "up-2" / "down-1"，另有只按状态的 "up" / "down" */
 export const DIRECTION_STATS: Record<string, Record<string, DirectionCellStat>> = {
   "all": {
-    "up": {"n":19014,"win":0.4836,"base":0.494,"excess":-0.0104,"z":-2.85,"q":1,"edgeAtr":0.013,"winByHorizon":[0.4828,0.4836,0.4819],"tier":0},
-    "down": {"n":22920,"win":0.487,"base":0.506,"excess":-0.019,"z":-5.74,"q":1,"edgeAtr":0.042,"winByHorizon":[0.4999,0.487,0.4913],"tier":0},
-    "up-1": {"n":7261,"win":0.4841,"base":0.494,"excess":-0.0099,"z":-1.68,"q":1,"edgeAtr":-0.002,"winByHorizon":[0.4791,0.4841,0.4865],"tier":0},
-    "up-2": {"n":6006,"win":0.4748,"base":0.494,"excess":-0.0192,"z":-2.97,"q":1,"edgeAtr":0.002,"winByHorizon":[0.4823,0.4748,0.469],"tier":0},
-    "up-3": {"n":5747,"win":0.4923,"base":0.494,"excess":-0.0017,"z":-0.25,"q":1,"edgeAtr":0.042,"winByHorizon":[0.488,0.4923,0.4893],"tier":0},
-    "down-1": {"n":8748,"win":0.4853,"base":0.506,"excess":-0.0207,"z":-3.86,"q":1,"edgeAtr":0.04,"winByHorizon":[0.4987,0.4853,0.4935],"tier":0},
-    "down-2": {"n":7423,"win":0.4949,"base":0.506,"excess":-0.0111,"z":-1.91,"q":1,"edgeAtr":0.063,"winByHorizon":[0.5039,0.4949,0.5003],"tier":0},
-    "down-3": {"n":6749,"win":0.4804,"base":0.506,"excess":-0.0256,"z":-4.19,"q":1,"edgeAtr":0.021,"winByHorizon":[0.4971,0.4804,0.4784],"tier":0},
+    "up": {"n":19556,"win":0.4775,"base":0.494,"excess":-0.0165,"z":-4.6,"q":1,"edgeAtr":0.007,"winByHorizon":[0.4793,0.4775,0.4779],"tier":0},
+    "down": {"n":23382,"win":0.4862,"base":0.506,"excess":-0.0198,"z":-6.04,"q":1,"edgeAtr":0.043,"winByHorizon":[0.497,0.4862,0.4887],"tier":0},
+    "up-1": {"n":7318,"win":0.4742,"base":0.494,"excess":-0.0198,"z":-3.38,"q":1,"edgeAtr":-0.041,"winByHorizon":[0.4779,0.4742,0.4747],"tier":0},
+    "up-2": {"n":6030,"win":0.4719,"base":0.494,"excess":-0.0221,"z":-3.42,"q":1,"edgeAtr":0.015,"winByHorizon":[0.4773,0.4719,0.4755],"tier":0},
+    "up-3": {"n":6208,"win":0.4868,"base":0.494,"excess":-0.0072,"z":-1.13,"q":1,"edgeAtr":0.056,"winByHorizon":[0.4829,0.4868,0.4838],"tier":0},
+    "down-1": {"n":8817,"win":0.4902,"base":0.506,"excess":-0.0158,"z":-2.96,"q":1,"edgeAtr":0.034,"winByHorizon":[0.4997,0.4902,0.4949],"tier":0},
+    "down-2": {"n":7279,"win":0.4928,"base":0.506,"excess":-0.0132,"z":-2.25,"q":1,"edgeAtr":0.074,"winByHorizon":[0.5015,0.4928,0.4953],"tier":0},
+    "down-3": {"n":7286,"win":0.4749,"base":0.506,"excess":-0.0312,"z":-5.31,"q":1,"edgeAtr":0.024,"winByHorizon":[0.4893,0.4749,0.4745],"tier":0},
   },
 };
 

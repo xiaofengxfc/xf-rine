@@ -38,18 +38,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Bar } from '../src/lib/api.ts';
 import {
-  ADX_PERIOD, ATR_PERIOD, SCORE_SMOOTH,
-  atrSeries, scoreSeries, smoothScore, stateSeries,
+  SCORE_SMOOTH, scoreSeries, smoothScore,
 } from '../src/lib/direction.ts';
 import {
-  EDGE_CLAMP, FDR, HORIZONS, MIN_EXCESS, MIN_SAMPLES, PRIMARY, TIER2_Q, TIER3_Q, WARMUP,
-  feedCells, newBase, newCell, rowsOf, tierOf, windows,
-  type Base, type Cell, type Market, type Row,
+  EDGE_CLAMP, FDR, HORIZONS, MIN_EXCESS, MIN_SAMPLES, PRIMARY, TIER2_Q, TIER3_Q, TREND_SHARE, WARMUP,
+  calibrate, feedCells, newBase, newCell, prepareMarket, rowsOf, tierOf, windows,
+  type Base, type Calibration, type Cell, type Market, type Row, type Series,
 } from './direction-eval.ts';
 import { fetchGate, normalize } from './direction-data.ts';
-
-/** 上/下各占多少根，其余是震荡。0.29 → 上涨 29% / 下跌 29% / 震荡 42% */
-const TREND_SHARE = 0.29;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -94,8 +90,6 @@ function parseArgs(argv: string[]): Options {
   return opt;
 }
 
-interface Series { contract: string; interval: string; bars: Bar[] }
-
 async function collect(opt: Options): Promise<Series[]> {
   if (!opt.dir) mkdirSync(opt.cache, { recursive: true });
   const out: Series[] = [];
@@ -122,46 +116,6 @@ async function collect(opt: Options): Promise<Series[]> {
   return out;
 }
 
-// ---------- 标定 ----------
-const quantile = (sorted: number[], p: number): number =>
-  sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(p * sorted.length)))]!;
-
-interface Calibration { trend: number; bands: [number, number, number] }
-
-/**
- * 按 |score| 的分位切状态边界。
- *
- * 目标分布：上涨占 TREND_SHARE、下跌占 TREND_SHARE，剩下的是震荡。所以趋势门槛取
- * |score| 的 (1 − 2×TREND_SHARE) 分位。强度 1/2/3 再把「有趋势的那一半」等分。
- * 这是**分布标定**，不是挑出来的最优阈值 —— 挑阈值就是又一轮既选又验。
- */
-function calibrate(values: number[]): Calibration {
-  const abs = values.map(Math.abs).filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
-  if (abs.length < 100) return { trend: 0.2, bands: [0.2, 0.35, 0.55] };
-  const trend = Math.max(1e-6, quantile(abs, 1 - 2 * TREND_SHARE));
-  const active = abs.filter((v) => v >= trend);
-  const b2 = Math.max(trend, quantile(active, 1 / 3));
-  const b3 = Math.max(b2, quantile(active, 2 / 3));
-  return { trend, bands: [trend, b2, b3] };
-}
-
-/**
- * 把一段 K 线算成「逐根状态」。
- *
- * 判定走 direction.ts 的 stateSeries —— 平滑和迟滞都在那里，脚本再写一份的话，
- * 表里的数字和界面上的状态就不是一回事了。cal 传进去是因为这一轮刚算出来的门槛
- * 还没写进文件，不传就会读到上一版。
- */
-function prepare(s: Series, cal: Calibration, score: Float32Array): Market {
-  const atr = atrSeries(s.bars, ATR_PERIOD);
-  const n = s.bars.length;
-  const closes = new Float64Array(n);
-  for (let i = 0; i < n; i += 1) closes[i] = s.bars[i]!.close;
-  const { state, strength } = stateSeries(score, s.interval, cal);
-  return { s, score, state, strength, atr, closes };
-}
-
-
 // ---------- 主流程 ----------
 async function main(): Promise<void> {
   const opt = parseArgs(process.argv.slice(2));
@@ -178,10 +132,8 @@ async function main(): Promise<void> {
   //    拿原始分数定门槛会让实际趋势覆盖和承诺的 29%/29% 差出一截。
   const pooled = new Map<string, number[]>();
   const pooledAll: number[] = [];
-  const scored = new Map<Series, Float32Array>();
   for (const s of series) {
     const sm = smoothScore(scoreSeries(s.bars).score);
-    scored.set(s, sm);
     for (let i = WARMUP; i < sm.length; i += 1) {
       const v = sm[i]!;
       if (!Number.isFinite(v)) continue;
@@ -202,7 +154,7 @@ async function main(): Promise<void> {
   const reports: { fold: number; trainBars: number; testBars: number; picked: number; trainExcess: number; testExcess: number; detail: string }[] = [];
 
   // 每个周期用自己那一份标定：5m 和 1d 的同一个 score 不是一个意思
-  const markets: Market[] = series.map((s) => prepare(s, calibration.get(s.interval)!, scored.get(s)!));
+  const markets: Market[] = series.map((s) => prepareMarket(s, calibration.get(s.interval)!));
 
   if (folds >= 2) {
     for (let f = 0; f < folds; f += 1) {

@@ -17,6 +17,7 @@
     "check:direction": "pnpm -F server exec tsx ../web/scripts/check-direction.ts",
     "check:direction-harness": "pnpm -F server exec tsx ../web/scripts/check-direction-harness.ts",
     "stats:direction": "pnpm -F server exec tsx ../web/scripts/direction-stats.ts",
+    "stats:direction-interval": "pnpm -F server exec tsx ../web/scripts/direction-interval.ts",
     "stats:direction-holdout": "pnpm -F server exec tsx ../web/scripts/direction-holdout.ts",
     "fetch:agg-trades": "node web/scripts/run-fetch-agg.mjs",
     "levels:timeline": "node web/scripts/run-levels-timeline.mjs",

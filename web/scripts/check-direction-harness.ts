@@ -17,10 +17,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ATR_PERIOD, buildDirection, atrSeries } from '../src/lib/direction.ts';
+import { ATR_PERIOD, buildDirection, atrSeries, calibrationOf } from '../src/lib/direction.ts';
 import type { Bar } from '../src/lib/api.ts';
 import {
-  EDGE_CLAMP, HORIZONS, feedCells, newBase, newCell, rowsOf, tierOf, type Market,
+  EDGE_CLAMP, HORIZONS, feedCells, newBase, newCell, prepareMarket, rowsOf, tierOf, type Market,
 } from './direction-eval.ts';
 
 let failed = 0;
@@ -89,6 +89,34 @@ const evaluate = (m: Market, from: number, to: number) => {
   feedCells(cells, base, m, from, to, m.s.bars.length);
   return rowsOf(cells, base);
 };
+
+// ---- 0. 统计入口与界面逐根一致 ----
+// 统计脚本曾经把平滑后的分数再传给 stateSeries（它内部又会平滑一次），
+// 结果表里的状态是双重平滑、界面是单次平滑 —— 这条测试把这两条路钉在同一个结果上。
+{
+  const rnd = lcg(314159);
+  const bars: Bar[] = [];
+  let close = 100;
+  for (let i = 0; i < 700; i += 1) {
+    close += (rnd() - 0.5) * 1.2 + Math.sin(i / 23) * 0.2;
+    bars.push({
+      time: 1_700_000_000 + i * 3600,
+      open: close - (rnd() - 0.5) * 0.4,
+      high: close + rnd() * 0.6,
+      low: close - rnd() * 0.6,
+      close,
+      volume: 1,
+    });
+  }
+  const ui = buildDirection(bars, '1h');
+  const stats = prepareMarket({ contract: 'CONSISTENCY', interval: '1h', bars }, calibrationOf('1h'));
+  let mismatch = -1;
+  for (let i = 0; i < bars.length; i += 1) {
+    if (ui.state[i] !== stats.state[i] || ui.strength[i] !== stats.strength[i]) { mismatch = i; break; }
+  }
+  ok('统计入口与界面判定逐根一致（只平滑一次）', mismatch === -1,
+    mismatch >= 0 ? `第 ${mismatch} 根：界面 ${ui.state[mismatch]}/${ui.strength[mismatch]}，统计 ${stats.state[mismatch]}/${stats.strength[mismatch]}` : '');
+}
 
 // ---- 1. 正对照：钉死的信号必须被认出来 ----
 {
