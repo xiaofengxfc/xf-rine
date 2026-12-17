@@ -79,11 +79,12 @@ export default function DirectionStrip({ reading, interval, stat }: Props) {
       <span
         className={'dir-stat' + (stat && stat.tier > 0 ? ' edge' : '')}
         title={measured
-          ? '样本 ' + sample.symbols.join('/') + ' × ' + sample.intervals.join('/')
-            + '，' + sample.from + ' ~ ' + sample.to + ' UTC，' + sample.folds + ' 折折外结果。\n'
+          ? '当前周期' + (interval ? ' ' + interval + ' ' : '') + '自己的折外结果（不是所有周期合并）。\n'
+            + '样本 ' + sample.symbols.join('/') + '，' + sample.from + ' ~ ' + sample.to + ' UTC，'
+            + sample.folds + ' 折折外结果。\n'
             + 'n 是这一档在折外测试段里出现的根数（选参数时没见过的那部分数据）。\n'
             + '比的是「这一档出现之后」和「随便挑一根、按同方向做」，差值为负就是还没随机准。\n'
-            + '八个格子是一起比的，用 Benjamini-Hochberg 控制误报率 —— 所以「差异不显著」'
+            + '本周期八个格子是一起比的，用 Benjamini-Hochberg 控制误报率 —— 所以「差异不显著」'
             + '不等于没测，而是这点差距可能只是运气。'
           : '还没跑统计脚本'}
       >

@@ -116,6 +116,29 @@ async function collect(opt: Options): Promise<Series[]> {
   return out;
 }
 
+function addCells(target: Map<string, Cell>, source: Map<string, Cell>, pickedKeys: Set<string>): void {
+  for (const [key, cell] of source) {
+    if (pickedKeys.size > 0 && !pickedKeys.has(key)) continue;
+    let acc = target.get(key);
+    if (!acc) { acc = newCell(cell.dir); target.set(key, acc); }
+    acc.n += cell.n;
+    for (let k = 0; k < HORIZONS.length; k += 1) {
+      acc.decided[k]! += cell.decided[k]!;
+      acc.wins[k]! += cell.wins[k]!;
+      acc.edges[k]! += cell.edges[k]!;
+    }
+  }
+}
+
+function addBase(target: Base, source: Base): void {
+  for (let k = 0; k < HORIZONS.length; k += 1) {
+    target.longWins[k]! += source.longWins[k]!;
+    target.longDecided[k]! += source.longDecided[k]!;
+    target.shortWins[k]! += source.shortWins[k]!;
+    target.shortDecided[k]! += source.shortDecided[k]!;
+  }
+}
+
 // ---------- 主流程 ----------
 async function main(): Promise<void> {
   const opt = parseArgs(process.argv.slice(2));
@@ -144,12 +167,23 @@ async function main(): Promise<void> {
     }
   }
   const calibration = new Map<string, Calibration>();
-  for (const [interval, values] of pooled) calibration.set(interval, calibrate(values));
-  calibration.set('all', calibrate(pooledAll));
+  const roundCal = (cal: Calibration): Calibration => ({
+    trend: Number(cal.trend.toFixed(4)),
+    bands: cal.bands.map((b) => Number(b.toFixed(4))) as [number, number, number],
+  });
+  for (const [interval, values] of pooled) calibration.set(interval, roundCal(calibrate(values)));
+  calibration.set('all', roundCal(calibrate(pooledAll)));
 
   // 2) 计数：每折训练段选、测试段验
   const testCells = new Map<string, Cell>();
   const testBase = newBase();
+  /** 按周期分开的测试段计数：界面按当前周期取表，不能拿合并表冒充 */
+  const testByInterval = new Map<string, { cells: Map<string, Cell>; base: Base }>();
+  const intervalAcc = (interval: string) => {
+    let acc = testByInterval.get(interval);
+    if (!acc) { acc = { cells: new Map(), base: newBase() }; testByInterval.set(interval, acc); }
+    return acc;
+  };
   const folds = opt.walk && opt.folds >= 2 ? opt.folds : 0;
   const reports: { fold: number; trainBars: number; testBars: number; picked: number; trainExcess: number; testExcess: number; detail: string }[] = [];
 
@@ -164,6 +198,7 @@ async function main(): Promise<void> {
       let testBars = 0;
       const testPerFold = new Map<string, Cell>();
       const testBasePerFold = newBase();
+      const testByIntervalPerFold = new Map<string, { cells: Map<string, Cell>; base: Base }>();
 
       for (const m of markets) {
         const n = m.s.bars.length;
@@ -171,6 +206,9 @@ async function main(): Promise<void> {
         if (!win) continue;
         feedCells(trainCells, trainBase, m, 0, win.trainEnd, win.trainEnd);
         feedCells(testPerFold, testBasePerFold, m, win.trainEnd, win.testEnd, win.testEnd);
+        let iv = testByIntervalPerFold.get(m.s.interval);
+        if (!iv) { iv = { cells: new Map(), base: newBase() }; testByIntervalPerFold.set(m.s.interval, iv); }
+        feedCells(iv.cells, iv.base, m, win.trainEnd, win.testEnd, win.testEnd);
         trainBars += win.trainEnd;
         testBars += win.testEnd - win.trainEnd;
       }
@@ -180,22 +218,12 @@ async function main(): Promise<void> {
       const picked = trainRows.filter((r) => tierOf(r) >= 1);
       // 测试段只保留训练段选中的那几格 —— 这才是「选完再用没见过的那段验」
       const pickedKeys = new Set(picked.map((r) => r.key));
-      for (const [key, cell] of testPerFold) {
-        if (pickedKeys.size > 0 && !pickedKeys.has(key)) continue;
-        let acc = testCells.get(key);
-        if (!acc) { acc = newCell(cell.dir); testCells.set(key, acc); }
-        acc.n += cell.n;
-        for (let k = 0; k < HORIZONS.length; k += 1) {
-          acc.decided[k]! += cell.decided[k]!;
-          acc.wins[k]! += cell.wins[k]!;
-          acc.edges[k]! += cell.edges[k]!;
-        }
-      }
-      for (let k = 0; k < HORIZONS.length; k += 1) {
-        testBase.longWins[k]! += testBasePerFold.longWins[k]!;
-        testBase.longDecided[k]! += testBasePerFold.longDecided[k]!;
-        testBase.shortWins[k]! += testBasePerFold.shortWins[k]!;
-        testBase.shortDecided[k]! += testBasePerFold.shortDecided[k]!;
+      addCells(testCells, testPerFold, pickedKeys);
+      addBase(testBase, testBasePerFold);
+      for (const [interval, acc] of testByIntervalPerFold) {
+        const out = intervalAcc(interval);
+        addCells(out.cells, acc.cells, pickedKeys);
+        addBase(out.base, acc.base);
       }
 
       const testRows = rowsOf(testPerFold, testBasePerFold, false);
@@ -216,11 +244,21 @@ async function main(): Promise<void> {
     }
   } else {
     // 不分折：全样本，既选又验，只能当对照
-    for (const m of markets) feedCells(testCells, testBase, m, 0, m.s.bars.length, m.s.bars.length);
+    for (const m of markets) {
+      const n = m.s.bars.length;
+      feedCells(testCells, testBase, m, 0, n, n);
+      const acc = intervalAcc(m.s.interval);
+      feedCells(acc.cells, acc.base, m, 0, n, n);
+    }
   }
 
   const rows = rowsOf(testCells, testBase);
   const passed = rows.filter((r) => tierOf(r) >= 1);
+  const rowsByInterval = new Map<string, Row[]>();
+  for (const interval of opt.intervals) {
+    const acc = testByInterval.get(interval);
+    if (acc) rowsByInterval.set(interval, rowsOf(acc.cells, acc.base));
+  }
 
   // 3) 写文件
   const lines: string[] = [];
@@ -229,7 +267,7 @@ async function main(): Promise<void> {
   lines.push(' *');
   lines.push(' * 生成命令：pnpm stats:direction（脚本在 web/scripts/direction-stats.ts）');
   lines.push(' * 数据源：Gate 永续公开 K 线（' + (opt.dir ? '离线目录 ' + opt.dir : 'api.gateio.ws') + '）');
-  lines.push(' * 样本：' + opt.symbols.join(' / ') + '，周期 ' + opt.intervals.join(' / ') + '，统计按全部周期合并');
+  lines.push(' * 样本：' + opt.symbols.join(' / ') + '，周期 ' + opt.intervals.join(' / ') + '，每个周期各一张表，另有 all 合并表');
   lines.push(' * 区间：' + iso(firstTime) + ' ~ ' + iso(lastTime) + ' UTC，共 ' + totalBars + ' 根');
   lines.push(' *');
   if (folds >= 2) {
@@ -287,26 +325,38 @@ async function main(): Promise<void> {
   }
   lines.push('};');
   lines.push('');
-  lines.push('/** 口径 key（默认 all = 所有周期合并）→ 状态-强度 → 统计。键形如 "up-2" / "down-1"，另有只按状态的 "up" / "down" */');
+  lines.push('/**');
+  lines.push(' * 口径 key（周期名，另有 all = 所有周期合并）→ 状态-强度 → 统计。');
+  lines.push(' * 键形如 "up-2" / "down-1"，另有只按状态的 "up" / "down"。');
+  lines.push(' * 周期表由本周期 K 线单独算出（q 也在本周期 8 格内做 BH）；界面按当前周期取表，');
+  lines.push(' * 缺失的周期才退回 all。');
+  lines.push(' */');
   lines.push('export const DIRECTION_STATS: Record<string, Record<string, DirectionCellStat>> = {');
-  lines.push('  "all": {');
   const order = ['up', 'down', 'up-1', 'up-2', 'up-3', 'down-1', 'down-2', 'down-3'];
   const sorted = [...rows].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-  for (const row of sorted) {
-    const rec = {
-      n: row.cell.n,
-      win: Number(row.win.toFixed(4)),
-      base: Number(row.base.toFixed(4)),
-      excess: Number(row.excess.toFixed(4)),
-      z: Number(row.z.toFixed(2)),
-      q: Number(row.q.toFixed(4)),
-      edgeAtr: Number(row.edgeAtr.toFixed(3)),
-      winByHorizon: row.winByHorizon.map((v) => Number(v.toFixed(4))),
-      tier: tierOf(row),
-    };
-    lines.push('    ' + JSON.stringify(row.key) + ': ' + JSON.stringify(rec) + ',');
+  const writeStatTable = (tableKey: string, tableRows: Row[]): void => {
+    lines.push('  ' + JSON.stringify(tableKey) + ': {');
+    for (const row of [...tableRows].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))) {
+      const rec = {
+        n: row.cell.n,
+        win: Number(row.win.toFixed(4)),
+        base: Number(row.base.toFixed(4)),
+        excess: Number(row.excess.toFixed(4)),
+        z: Number(row.z.toFixed(2)),
+        q: Number(row.q.toFixed(4)),
+        edgeAtr: Number(row.edgeAtr.toFixed(3)),
+        winByHorizon: row.winByHorizon.map((v) => Number(v.toFixed(4))),
+        tier: tierOf(row),
+      };
+      lines.push('    ' + JSON.stringify(row.key) + ': ' + JSON.stringify(rec) + ',');
+    }
+    lines.push('  },');
+  };
+  for (const interval of opt.intervals) {
+    const tableRows = rowsByInterval.get(interval);
+    if (tableRows) writeStatTable(interval, tableRows);
   }
-  lines.push('  },');
+  writeStatTable('all', sorted);
   lines.push('};');
   lines.push('');
   lines.push('/** 生成时用的样本和折法，界面和自检都从这里读口径 */');

@@ -561,7 +561,7 @@ export default function ChartPane({
   }, []);
   /** 最新那一根的状态：底部那条带子说的是「现在」，不是十字线停的那一根 */
   const directionNow = useMemo(() => (direction ? latestReading(direction) : null), [direction]);
-  const directionStat = directionNow ? statOf(directionNow.state, directionNow.strength) : null;
+  const directionStat = directionNow ? statOf(directionNow.state, directionNow.strength, interval) : null;
   /**
    * 状态翻转点。
    *
@@ -2319,7 +2319,7 @@ export default function ChartPane({
                     if (legend.direction!.state === 'range') {
                       return <span className="badge-stat">不分方向 · 不参与统计</span>;
                     }
-                    const stat = statOf(legend.direction!.state, legend.direction!.strength);
+                    const stat = statOf(legend.direction!.state, legend.direction!.strength, interval);
                     return stat
                       ? <span className="badge-stat">
                           这一档实测 {Math.round(stat.win * 100)}% · 基准 {Math.round(stat.base * 100)}%

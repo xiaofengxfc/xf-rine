@@ -440,14 +440,20 @@ export function stateLabel(state: DirectionState): string {
 }
 
 /**
- * 这一格（状态 + 强度）的实测统计。默认口径是所有周期合并。
+ * 这一格（状态 + 强度）的实测统计。**按当前周期取表**，不是所有周期合并。
  *
- * 先找「状态-强度」，没有再退回「只看状态」：强度档的样本会少一截，
+ * 先找本周期表；没有这个周期的表（没统计过的周期）才退回 all 合并表。
+ * 本周期表里先找「状态-强度」，没有再退回「只看状态」：强度档的样本会少一截，
  * 早期样本不足时不给整行空着，给同方向合并后的那一行。
+ * 周期表存在但这一格都没有时返回 null，不拿合并表冒充周期自己的数字。
  */
-export function statOf(state: DirectionState, strength: DirectionStrength): DirectionCellStat | null {
+export function statOf(
+  state: DirectionState,
+  strength: DirectionStrength,
+  interval?: string,
+): DirectionCellStat | null {
   if (state === 'range') return null;
-  const table = DIRECTION_STATS.all;
+  const table = (interval ? DIRECTION_STATS[interval] : undefined) ?? DIRECTION_STATS.all;
   if (!table) return null;
   return table[state + '-' + strength] ?? table[state] ?? null;
 }

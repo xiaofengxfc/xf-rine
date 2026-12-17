@@ -16,7 +16,7 @@
 import {
   ADX_PERIOD, ATR_PERIOD, ER_WINDOW, EXIT_RATIO, SCORE_SMOOTH, ZONE_WINDOW,
   buildDirection, classify, calibrationOf, factorChips, flipPoints, latestReading, readingAt, reasonOf,
-  scoreSeries, smoothScore, stateLabel, stateOf,
+  scoreSeries, smoothScore, stateLabel, stateOf, statOf,
 } from '../src/lib/direction.ts';
 import { DIRECTION_CALIBRATION, DIRECTION_SAMPLE, DIRECTION_STATS } from '../src/lib/directionStats.ts';
 import type { Bar } from '../src/lib/api.ts';
@@ -263,34 +263,63 @@ function near(name: string, got: number, want: number, eps = 1e-9): void {
     JSON.stringify({ bars: sample.bars, folds: sample.folds }));
 
   const known = new Set(['up', 'down', 'up-1', 'up-2', 'up-3', 'down-1', 'down-2', 'down-3']);
-  const table = DIRECTION_STATS.all ?? {};
-  const badKey = Object.keys(table).find((k) => !known.has(k));
-  ok('统计表的键都是已知格子', !badKey, badKey);
+  const tables = Object.entries(DIRECTION_STATS);
+  ok('统计表按周期齐备（每个样本周期 + all）',
+    !measured || (sample.intervals.every((iv) => Boolean(DIRECTION_STATS[iv])) && Boolean(DIRECTION_STATS.all)),
+    sample.intervals.filter((iv) => !DIRECTION_STATS[iv]).join(',') || '缺 all');
 
   let bad = '';
-  for (const [key, st] of Object.entries(table)) {
-    // 表里的数按 4 位小数落盘，两边各舍一次最多差 1e-4，容差放在这之上
-    if (Math.abs(st.excess - (st.win - st.base)) > 2e-4) { bad = key + ' 的 excess ≠ win − base'; break; }
-    if (!(st.q >= 0 && st.q <= 1)) { bad = key + ' 的 q 越界'; break; }
-    if (!(st.win >= 0 && st.win <= 1 && st.base >= 0 && st.base <= 1)) { bad = key + ' 的 win/base 越界'; break; }
-    if (st.winByHorizon.length !== sample.horizons.length) { bad = key + ' 的 winByHorizon 长度不对'; break; }
-    if (st.tier > 0) {
-      const pass = st.n >= sample.minSamples && st.excess >= sample.minExcess && st.q <= sample.fdr;
-      if (!pass) { bad = key + ' 标了 tier 但没过门槛'; break; }
+  for (const [tableKey, table] of tables) {
+    const badKey = Object.keys(table).find((k) => !known.has(k));
+    if (badKey) { bad = `${tableKey}: 未知键 ${badKey}`; break; }
+    for (const [key, st] of Object.entries(table)) {
+      // 表里的数按 4 位小数落盘，两边各舍一次最多差 1e-4，容差放在这之上
+      if (Math.abs(st.excess - (st.win - st.base)) > 2e-4) { bad = `${tableKey}/${key} excess ≠ win − base`; break; }
+      if (!(st.q >= 0 && st.q <= 1)) { bad = `${tableKey}/${key} q 越界`; break; }
+      if (!(st.win >= 0 && st.win <= 1 && st.base >= 0 && st.base <= 1)) { bad = `${tableKey}/${key} win/base 越界`; break; }
+      if (st.winByHorizon.length !== sample.horizons.length) { bad = `${tableKey}/${key} winByHorizon 长度不对`; break; }
+      if (st.tier > 0) {
+        const pass = st.n >= sample.minSamples && st.excess >= sample.minExcess && st.q <= sample.fdr;
+        if (!pass) { bad = `${tableKey}/${key} 标了 tier 但没过门槛`; break; }
+      }
     }
+    if (bad) break;
   }
-  ok('统计表：恒等式、取值范围、tier 门槛', bad === '', bad);
+  ok('所有周期表：恒等式、取值范围、tier 门槛', bad === '', bad);
 
-  // 界面按「状态-强度」取数，再退回只看状态；两者都得能在表里找到（有样本时）
-  if (measured && Object.keys(table).length > 0) {
+  // 界面按「状态-强度」取数，再退回只看状态；每个周期都必须读到自己那张表
+  if (measured && tables.length > 0) {
     let missing = '';
-    for (const state of ['up', 'down'] as const) {
-      for (const w of [1, 2, 3] as const) {
-        const has = Boolean(table[state + '-' + w] ?? table[state]);
-        if (!has) missing = state + '-' + w;
+    for (const [tableKey, table] of tables) {
+      for (const state of ['up', 'down'] as const) {
+        for (const w of [1, 2, 3] as const) {
+          const has = Boolean(table[state + '-' + w] ?? table[state]);
+          if (!has) missing = tableKey + ':' + state + '-' + w;
+        }
       }
     }
     ok('每一档都能取到实测（不够时退回只看状态）', missing === '', missing);
+
+    let wrongInterval = '';
+    for (const iv of sample.intervals) {
+      if (!DIRECTION_STATS[iv]) continue;
+      for (const state of ['up', 'down'] as const) {
+        for (const w of [1, 2, 3] as const) {
+          const got = statOf(state, w, iv);
+          const want = DIRECTION_STATS[iv]![state + '-' + w] ?? DIRECTION_STATS[iv]![state] ?? null;
+          if (got !== want) { wrongInterval = `${iv} ${state}-${w}`; break; }
+        }
+        if (wrongInterval) break;
+      }
+      if (wrongInterval) break;
+    }
+    ok('statOf 按周期取表，不会串到别的周期或 all', wrongInterval === '', wrongInterval);
+
+    // 没统计过的周期（30m / 8h 之类）才退回 all
+    const fallbackGot = statOf('up', 1, '30m');
+    const fallbackWant = DIRECTION_STATS.all?.['up-1'] ?? DIRECTION_STATS.all?.up ?? null;
+    ok('未统计周期退回 all 合并表', fallbackGot === fallbackWant);
+
     ok('标定表按样本里的周期齐备',
       sample.intervals.every((iv) => Boolean(DIRECTION_CALIBRATION[iv])),
       sample.intervals.filter((iv) => !DIRECTION_CALIBRATION[iv]).join(','));
